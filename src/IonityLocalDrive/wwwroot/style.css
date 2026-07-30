@@ -325,6 +325,26 @@ kbd { background: var(--surface-2); border: 1px solid var(--line); border-radius
 .pair-ring span { width: 42px; height: 42px; border-radius: 50%; background: var(--surface); display: grid; place-items: center; }
 .device-row { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
 .device-row:last-child { border-bottom: none; }
+
+/* Host logs panel */
+#logsDockBtn { position: fixed; right: 18px; bottom: 18px; z-index: 900; width: 46px; height: 46px;
+  border-radius: 50%; border: 1px solid var(--line-strong); background: var(--surface); cursor: pointer;
+  display: grid; place-items: center; box-shadow: 0 6px 22px rgba(0,0,0,.45); }
+#logsDockBtn:hover, #logsDockBtn.active { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(56,232,255,.15); }
+#logsDockBtn svg { width: 22px; height: 22px; }
+#logsPanel { position: fixed; right: 18px; bottom: 74px; z-index: 900; width: min(560px, calc(100vw - 36px));
+  height: min(46vh, 420px); display: flex; flex-direction: column; border: 1px solid var(--line-strong);
+  border-radius: 14px; background: var(--bg-deep); box-shadow: 0 14px 40px rgba(0,0,0,.55); overflow: hidden; }
+#logsBar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--surface);
+  border-bottom: 1px solid var(--line); }
+#logsBar svg { width: 16px; height: 16px; }
+#logsPairCode { color: var(--cyan); font-size: 12px; }
+#logsReport { margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); color: var(--ice);
+  white-space: pre-wrap; max-height: 42%; overflow: auto; background: rgba(56,232,255,.03); }
+#logsStream { flex: 1; overflow-y: auto; padding: 8px 12px; }
+.log-row { padding: 1px 0; color: var(--muted); word-break: break-word; }
+.log-row.warn { color: var(--orange); }
+.log-row.err { color: #ff6b6b; }
 .login-error { min-height: 1.5em; color: var(--bad); }
 
 /* ---------- mobile ---------- */

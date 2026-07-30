@@ -37,6 +37,14 @@ public static class SystemApi
             });
         });
 
+        // Host report + live log tail for the PWA Logs panel (protected — paired devices only)
+        g.MapGet("/logs", (LogBufferService logs, PairingService pairing, long? after) =>
+        {
+            var (lastId, items) = logs.Snapshot(after ?? 0);
+            var (code, secondsLeft) = pairing.CurrentCode();
+            return Results.Json(new { report = logs.Report, lastId, items, pairingCode = code, pairingSecondsLeft = secondsLeft });
+        });
+
         // Live updates for all connected devices
         g.MapGet("/events", async (EventBus bus, HttpContext ctx, CancellationToken ct) =>
         {

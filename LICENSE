@@ -1,21 +1,49 @@
-MIT License
+IONITY GLOBAL SOURCE-AVAILABLE LICENSE
 
-Copyright (c) 2026 Johan Wilhelm van Antwerp // Antwerp  Ecosystems Designs Ionity ÆĐï
+Copyright (c) 2026 Ionity Global (Pty) Ltd. All rights reserved.
+https://ionity.co.za
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. DEFINITIONS
+   "Software" means the Ionity Local Drive source code, binaries, assets,
+   documentation and all other materials in this repository.
+   "Licensor" means Ionity Global (Pty) Ltd.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+2. GRANT
+   Subject to the terms below, the Licensor grants you a limited,
+   non-exclusive, non-transferable, royalty-free right to:
+   a) view and study the source code of the Software;
+   b) download, install and run unmodified copies of the Software for
+      personal, educational or internal business use;
+   c) submit issues, suggestions and contributions to the Licensor.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+3. RESTRICTIONS
+   Except with the prior written permission of the Licensor, you may NOT:
+   a) sell, resell, license, sublicense, rent, lease or otherwise
+      commercially distribute the Software or derivative works of it;
+   b) distribute modified copies of the Software;
+   c) remove or alter any copyright, trademark or attribution notices;
+   d) use the Ionity name, logos or branding except as required to give
+      reasonable attribution.
+
+4. CONTRIBUTIONS
+   By submitting a contribution you grant the Licensor a perpetual,
+   worldwide, irrevocable, royalty-free right to use, modify, relicense
+   and distribute that contribution as part of the Software.
+
+5. NO WARRANTY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT.
+
+6. LIMITATION OF LIABILITY
+   IN NO EVENT SHALL THE LICENSOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+   DEALINGS IN THE SOFTWARE.
+
+7. TERMINATION
+   This license terminates automatically if you breach any of its terms.
+   Sections 5, 6 and 7 survive termination.
+
+8. GOVERNING LAW
+   This license is governed by the laws of the Republic of South Africa.

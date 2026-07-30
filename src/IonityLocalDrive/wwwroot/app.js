@@ -1103,6 +1103,60 @@ async function refreshDeviceList() {
   } catch { $('#deviceList').innerHTML = ''; }
 }
 
+/* ============================ PWA install (Android prompt / iOS hint) ============================ */
+let deferredInstall = null;
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  deferredInstall = e;
+  $('#installPwaBtn').hidden = false;
+});
+$('#installPwaBtn').addEventListener('click', async () => {
+  if (!deferredInstall) return;
+  deferredInstall.prompt();
+  const { outcome } = await deferredInstall.userChoice;
+  if (outcome === 'accepted') { toast('App installed', 'ok'); $('#installPwaBtn').hidden = true; }
+  deferredInstall = null;
+});
+if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !window.navigator.standalone)
+  $('#iosInstallHint').hidden = false;
+
+/* ============================ host logs panel (minimizeable) ============================ */
+let logsTimer = null, logsLastId = 0, logsOpen = false;
+
+async function pollLogs() {
+  clearTimeout(logsTimer);
+  if (!logsOpen) return;
+  try {
+    const data = await api.get('/api/system/logs?after=' + logsLastId);
+    if ($('#logsReport').textContent === '' && data.report.length)
+      $('#logsReport').textContent = data.report.join('\n');
+    $('#logsPairCode').textContent =
+      `PAIRING ${data.pairingCode.slice(0,3)} ${data.pairingCode.slice(3)} · ${data.pairingSecondsLeft}s`;
+    if (data.items.length) {
+      const stream = $('#logsStream');
+      for (const it of data.items) {
+        const row = document.createElement('div');
+        row.className = 'log-row ' + (it.lvl === 'Warning' ? 'warn' : it.lvl === 'Error' || it.lvl === 'Critical' ? 'err' : '');
+        row.textContent = `${new Date(it.t).toLocaleTimeString()} [${it.cat}] ${it.msg}`;
+        stream.appendChild(row);
+      }
+      while (stream.children.length > 400) stream.firstChild.remove();
+      stream.scrollTop = stream.scrollHeight;
+      logsLastId = data.lastId;
+    }
+  } catch { /* not paired yet or host old — retry */ }
+  logsTimer = setTimeout(pollLogs, 2000);
+}
+
+function toggleLogs(open) {
+  logsOpen = open ?? !logsOpen;
+  $('#logsPanel').hidden = !logsOpen;
+  $('#logsDockBtn').classList.toggle('active', logsOpen);
+  if (logsOpen) pollLogs(); else clearTimeout(logsTimer);
+}
+$('#logsDockBtn').addEventListener('click', () => toggleLogs());
+$('#logsMinBtn').addEventListener('click', () => toggleLogs(false));
+
 /* ============================ connection PIN gate ============================ */
 async function ensureAuthenticated() {
   const status = await api.get('/api/auth/status');

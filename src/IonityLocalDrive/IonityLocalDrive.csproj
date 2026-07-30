@@ -8,8 +8,15 @@
     <RootNamespace>IonityLocalDrive</RootNamespace>
     <Product>Ionity Local Drive</Product>
     <Company>Ionity Global (Pty) Ltd</Company>
-    <Copyright>© Ionity Global (Pty) Ltd</Copyright>
-    <Version>1.2.2</Version>
+    <Authors>Ionity Global (Pty) Ltd</Authors>
+    <Copyright>© 2026 Ionity Global (Pty) Ltd. All rights reserved.</Copyright>
+    <Description>Ionity Local Drive — Wi-Fi share drive, PasteZone and AI file hub. Turns any Windows, Linux or Raspberry Pi machine into a secure local share drive with scan-to-pair access, encrypted vault, document previews, sync and WebDAV.</Description>
+    <PackageProjectUrl>https://github.com/Ionity-Global-Pty-Ltd/ionity-local-drive</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Ionity-Global-Pty-Ltd/ionity-local-drive</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <NeutralLanguage>en</NeutralLanguage>
+    <Version>1.3.0</Version>
     <InvariantGlobalization>true</InvariantGlobalization>
     <PublishSingleFile Condition="'$(Configuration)'=='Release'">true</PublishSingleFile>
     <SelfContained Condition="'$(Configuration)'=='Release'">true</SelfContained>

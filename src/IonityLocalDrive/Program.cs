@@ -40,6 +40,8 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 
 builder.Logging.ClearProviders();
 builder.Logging.AddSimpleConsole(o => { o.SingleLine = true; o.TimestampFormat = "HH:mm:ss "; });
+var logBuffer = new LogBufferService();
+builder.Logging.AddProvider(logBuffer);
 
 builder.WebHost.ConfigureKestrel(k =>
 {
@@ -59,6 +61,7 @@ builder.Services.Configure<FormOptions>(o =>
 });
 
 builder.Services.AddSingleton(cfg);
+builder.Services.AddSingleton(logBuffer);
 builder.Services.AddSingleton<EventBus>();
 builder.Services.AddSingleton<ReplicaService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ReplicaService>());
@@ -169,16 +172,29 @@ app.MapSyncApi();
 app.MapDav();
 
 PrintBanner(cfg, httpsPort, httpPort);
+logBuffer.SetReport(BuildReport(cfg, httpsPort, httpPort));
 ProtocolService.RegisterWindows(app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Protocol"));
 if (deepLink is not null)
     app.Lifetime.ApplicationStarted.Register(() =>
         ProtocolService.OpenInBrowser(ProtocolService.ToLocalUrl(deepLink, httpPort)));
-var pairingBanner = app.Services.GetRequiredService<PairingService>();
-var (bannerCode, _) = pairingBanner.CurrentCode();
-Console.ForegroundColor = ConsoleColor.Cyan;
-Console.WriteLine($"  PAIRING CODE     : {bannerCode[..3]} {bannerCode[3..]}   (cycles every 60 s — live code & QR on the host's Connect & Setup tab, and in the tray icon)");
-Console.ResetColor();
-Console.WriteLine();
+var pairingSvc = app.Services.GetRequiredService<PairingService>();
+// Live pairing-code line: rewrites itself in place every second so the printed code is never stale.
+_ = Task.Run(async () =>
+{
+    var stopping = app.Lifetime.ApplicationStopping;
+    while (!stopping.IsCancellationRequested)
+    {
+        var (code, secondsLeft) = pairingSvc.CurrentCode();
+        try
+        {
+            Console.ForegroundColor = ConsoleColor.Cyan;
+            Console.Write($"\r  PAIRING CODE     : {code[..3]} {code[3..]}   (valid {secondsLeft,2}s — enter on new devices, or scan the QR in Connect & Setup)   ");
+            Console.ResetColor();
+        }
+        catch { /* console redirected */ }
+        try { await Task.Delay(1000, stopping); } catch (OperationCanceledException) { break; }
+    }
+});
 var firewallLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Firewall");
 var firewallReady = FirewallService.EnsureWindowsRules(httpPort, httpsPort, firewallLogger);
 if (!firewallReady)
@@ -202,13 +218,30 @@ static int FirstFreePort(params int[] candidates)
     return candidates[^1];
 }
 
-static void PrintBanner(AppConfig cfg, int httpsPort, int httpPort)
+static List<string> BuildReport(AppConfig cfg, int httpsPort, int httpPort)
 {
     var ips = CertificateService.GetLanIps();
     var primary = CertificateService.GetPrimaryLanIp();
     string HttpsUrl(string host) => httpsPort == 443 ? $"https://{host}" : $"https://{host}:{httpsPort}";
     string HttpUrl(string host) => httpPort == 80 ? $"http://{host}" : $"http://{host}:{httpPort}";
 
+    var report = new List<string>
+    {
+        $"Friendly address : {HttpsUrl(cfg.Domain)}   (after hosts setup — see Setup tab)",
+        $"mDNS address     : {HttpsUrl(cfg.MdnsName + ".local")}"
+    };
+    if (primary != null)
+        report.Add($"PHONE SETUP QR   : {HttpUrl(primary.ToString())}/api/system/bootstrap");
+    report.AddRange(ips.Select(ip => $"Direct           : {HttpsUrl(ip.ToString())}  |  {HttpUrl(ip.ToString())}"));
+    report.Add($"Storage root     : {cfg.StorageRoot}");
+    report.Add($"Replica          : {(string.IsNullOrWhiteSpace(cfg.ReplicaRoot) ? "off (set ReplicaRoot in ionity.config.json)" : cfg.ReplicaRoot)}");
+    report.Add($"AI endpoint      : {(string.IsNullOrWhiteSpace(cfg.AiEndpoint) ? "offline features only (set AiEndpoint for Ask-AI)" : cfg.AiEndpoint)}");
+    report.Add($"Ports            : HTTP {httpPort} · HTTPS {httpsPort} · mDNS UDP 5353");
+    return report;
+}
+
+static void PrintBanner(AppConfig cfg, int httpsPort, int httpPort)
+{
     Console.WriteLine();
     Console.WriteLine("  ██╗ ██████╗ ███╗   ██╗██╗████████╗██╗   ██╗");
     Console.WriteLine("  ██║██╔═══██╗████╗  ██║██║╚══██╔══╝╚██╗ ██╔╝");
@@ -218,15 +251,8 @@ static void PrintBanner(AppConfig cfg, int httpsPort, int httpPort)
     Console.WriteLine("  ╚═╝ ╚═════╝ ╚═╝  ╚═══╝╚═╝   ╚═╝      ╚═╝   ");
     Console.WriteLine("  LOCAL DRIVE — your Wi-Fi share, PasteZone & AI file hub");
     Console.WriteLine();
-    Console.WriteLine($"  Friendly address : {HttpsUrl(cfg.Domain)}   (after hosts setup — see Setup tab)");
-    Console.WriteLine($"  mDNS address     : {HttpsUrl(cfg.MdnsName + ".local")}");
-    if (primary != null)
-        Console.WriteLine($"  PHONE SETUP QR   : {HttpUrl(primary.ToString())}/api/system/bootstrap");
-    foreach (var ip in ips)
-        Console.WriteLine($"  Direct           : {HttpsUrl(ip.ToString())}  |  {HttpUrl(ip.ToString())}");
-    Console.WriteLine($"  Storage root     : {cfg.StorageRoot}");
-    Console.WriteLine($"  Replica          : {(string.IsNullOrWhiteSpace(cfg.ReplicaRoot) ? "off (set ReplicaRoot in ionity.config.json)" : cfg.ReplicaRoot)}");
-    Console.WriteLine($"  AI endpoint      : {(string.IsNullOrWhiteSpace(cfg.AiEndpoint) ? "offline features only (set AiEndpoint for Ask-AI)" : cfg.AiEndpoint)}");
+    foreach (var line in BuildReport(cfg, httpsPort, httpPort))
+        Console.WriteLine("  " + line);
     Console.WriteLine();
     Console.WriteLine("  Open the address on any phone/laptop on the same Wi-Fi. Install as app from the browser menu.");
     Console.WriteLine();

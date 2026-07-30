@@ -20,11 +20,14 @@ public static class PairApi
         var g = app.MapGroup("/api/pair");
 
         g.MapGet("/status", (HttpContext ctx, PairingService pairing, AppConfig cfg) =>
-            Results.Json(new
+        {
+            var local = System.Net.IPAddress.IsLoopback(ctx.Connection.RemoteIpAddress ?? System.Net.IPAddress.None);
+            return Results.Json(new
             {
                 required = cfg.RequirePairing,
-                paired = !cfg.RequirePairing || pairing.IsAuthorized(ctx)
-            }));
+                paired = !cfg.RequirePairing || local || pairing.IsAuthorized(ctx)
+            });
+        });
 
         g.MapGet("/challenge", (PairingService pairing) =>
             Results.Json(new { nonce = pairing.IssueNonce() }));

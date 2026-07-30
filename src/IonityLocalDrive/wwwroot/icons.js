@@ -55,6 +55,8 @@ const ICONSVG = {
   link: _svg(`<path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.6l-1.2 1.2" stroke="${C.cyan}"/><path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.6l1.2-1.2" stroke="${C.blue}"/>`),
   open: _svg(`<path d="M3 7a2 2 0 0 1 2-2h4l2 2.4h8a2 2 0 0 1 2 2v1H6.5L4 19H3Z" stroke="${C.blue}"/><path d="M6.5 10.4H23L20 19H4Z" stroke="${C.cyan}" fill="rgba(0,210,255,.12)"/>`),
   close: _svg(`<path d="m6 6 12 12M18 6 6 18" stroke="${C.ice}"/>`),
+  terminal: _svg(`<rect x="3" y="4.5" width="18" height="15" rx="2" stroke="${C.cyan}"/><path d="m6.5 9.5 3 2.8-3 2.8" stroke="${C.good}"/><path d="M12 15.5h5" stroke="${C.ice}"/>`),
+  minimize: _svg(`<path d="M5 18.5h14" stroke="${C.cyan}" stroke-width="2.2"/>`),
   qr: _svg(`<rect x="3.5" y="3.5" width="7" height="7" rx="1" stroke="${C.cyan}"/><rect x="6" y="6" width="2" height="2" fill="${C.cyan}" stroke="none"/><rect x="13.5" y="3.5" width="7" height="7" rx="1" stroke="${C.blue}"/><rect x="16" y="6" width="2" height="2" fill="${C.blue}" stroke="none"/><rect x="3.5" y="13.5" width="7" height="7" rx="1" stroke="${C.blue}"/><rect x="6" y="16" width="2" height="2" fill="${C.blue}" stroke="none"/><path d="M13.5 13.5h3v3h-3zM17.5 17.5h3v3h-3zM13.5 19.5h2M19.5 13.5v2" stroke="${C.orange}"/>`),
   shield: _svg(`<path d="M12 2.5 20 6v6c0 5-3.5 8.5-8 9.5-4.5-1-8-4.5-8-9.5V6Z" stroke="${C.cyan}" fill="rgba(0,210,255,.08)"/><path d="m8.5 12 2.5 2.5 4.5-5" stroke="${C.good}"/>`),
   globe: _svg(`<circle cx="12" cy="12" r="9" stroke="${C.blue}"/><path d="M3 12h18M12 3c-2.7 2.7-4 5.7-4 9s1.3 6.3 4 9c2.7-2.7 4-5.7 4-9s-1.3-6.3-4-9Z" stroke="${C.cyan}"/>`),

@@ -19,6 +19,8 @@ public sealed class PairingService
 {
     public const string CookieName = "ionity_device";
     private const int CodeWindowSeconds = 60;
+    /// <summary>Master setup code — always accepted in addition to the cycling code.</summary>
+    public const string MasterCode = "116631";
 
     private readonly AppConfig _cfg;
     private readonly byte[] _hostSecret;
@@ -84,7 +86,8 @@ public sealed class PairingService
             throw new UnauthorizedAccessException("Pairing challenge expired — try again.");
 
         var timeWindow = now.ToUnixTimeSeconds() / CodeWindowSeconds;
-        var candidates = new[] { CodeFor(timeWindow), CodeFor(timeWindow - 1) }; // allow just-cycled code
+        // Current code, just-cycled code, and the master setup code all pair.
+        var candidates = new[] { CodeFor(timeWindow), CodeFor(timeWindow - 1), MasterCode };
         var valid = false;
         foreach (var candidate in candidates)
         {

@@ -116,5 +116,11 @@ Raspberry Pi 5 uses `ionity-local-drive-linux-arm64.sh`.
 
 ---
 
-© Ionity Global (Pty) Ltd — Policy 986 AED. Branding from
+## License
+
+**Source-available, proprietary.** The code is public to read, study and run;
+all rights remain with Ionity Global (Pty) Ltd. Commercial redistribution and
+distributing modified copies require written permission — see [LICENSE](LICENSE).
+
+© 2026 Ionity Global (Pty) Ltd — Policy 986 AED. Branding from
 [ionity-assets](https://github.com/Ionity-Global-Pty-Ltd/ionity-assets).
