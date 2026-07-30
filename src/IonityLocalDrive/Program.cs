@@ -176,9 +176,7 @@ if (deepLink is not null)
 var pairingBanner = app.Services.GetRequiredService<PairingService>();
 var (bannerCode, _) = pairingBanner.CurrentCode();
 Console.ForegroundColor = ConsoleColor.Cyan;
-Console.WriteLine(pairingBanner.IsFirstConnection
-    ? $"  SETUP CODE       : {bannerCode[..3]} {bannerCode[3..]}   (first connection — after the first device pairs, codes cycle every 60 s)"
-    : $"  PAIRING CODE     : {bannerCode[..3]} {bannerCode[3..]}   (cycles every 60 s — live code & QR on the host's Connect & Setup tab)");
+Console.WriteLine($"  PAIRING CODE     : {bannerCode[..3]} {bannerCode[3..]}   (cycles every 60 s — live code & QR on the host's Connect & Setup tab, and in the tray icon)");
 Console.ResetColor();
 Console.WriteLine();
 var firewallLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Firewall");
