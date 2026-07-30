@@ -7,8 +7,8 @@ namespace IonityLocalDrive.Api;
 
 /// <summary>
 /// Minimal class-1 WebDAV endpoint at /dav so the drive can be mounted natively:
-///   Windows : Map Network Drive → https://ionity.local.home/dav
-///   Linux   : davfs2 / GNOME "Other Locations" → davs://ionity.local.home/dav
+///   Windows : Map Network Drive → https://ionity.wifi-drive/dav
+///   Linux   : davfs2 / GNOME "Other Locations" → davs://ionity.wifi-drive/dav
 ///   Android : CX / Solid Explorer / Material Files → WebDAV
 /// Supports OPTIONS, PROPFIND (depth 0/1), GET, HEAD, PUT, MKCOL, DELETE, MOVE, COPY.
 /// </summary>

@@ -8,7 +8,7 @@ namespace IonityLocalDrive.Services;
 
 /// <summary>
 /// Generates (once) and loads a local root CA + HTTPS server certificate whose SANs cover
-/// the friendly domain (ionity.local.home), mDNS name, machine hostname and every LAN IP,
+/// the friendly domain (ionity.wifi-drive), mDNS name, machine hostname and every LAN IP,
 /// so browsers on any device can trust a single exported CA file.
 /// </summary>
 public static class CertificateService
@@ -21,8 +21,9 @@ public static class CertificateService
             try
             {
                 var existing = X509CertificateLoader.LoadPkcs12FromFile(cfg.CertPath, "ionity");
-                // Regenerate when expiring soon or when LAN IPs changed since issuance.
-                if (existing.NotAfter > DateTime.Now.AddDays(30) && SansCoverCurrentIps(existing))
+                // Regenerate when expiring soon, or when the domain / LAN IPs changed since issuance.
+                if (existing.NotAfter > DateTime.Now.AddDays(30) && SansCoverCurrentIps(existing)
+                    && (existing.Extensions["2.5.29.17"]?.Format(false) ?? "").Contains(cfg.Domain))
                 {
                     TrustRootForCurrentUser(cfg.CaCertPath);
                     return existing;

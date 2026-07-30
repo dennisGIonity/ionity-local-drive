@@ -57,7 +57,7 @@ public static class SystemApi
             finally { bus.Unsubscribe(id); }
         });
 
-        // Downloadable root CA so devices can trust https://ionity.local.home
+        // Downloadable root CA so devices can trust https://ionity.wifi-drive
         g.MapGet("/ca.crt", (AppConfig cfg) =>
             File.Exists(cfg.CaCertPath)
                 ? Results.File(cfg.CaCertPath, "application/x-x509-ca-cert", "ionity-root-ca.crt")

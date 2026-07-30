@@ -19,5 +19,8 @@
     "params": {
       "files": [{ "name": "files", "accept": ["*/*"] }]
     }
-  }
+  },
+  "protocol_handlers": [
+    { "protocol": "web+ionity", "url": "/?open=%s" }
+  ]
 }

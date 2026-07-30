@@ -7,6 +7,24 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.FileProviders;
 
 var cfg = AppConfig.Load();
+
+// Launched as an ionity:// deep-link handler (clicking ionity://Shared/Photos anywhere)?
+var deepLink = args.FirstOrDefault(a =>
+    a.StartsWith("ionity://", StringComparison.OrdinalIgnoreCase) ||
+    a.StartsWith("web+ionity://", StringComparison.OrdinalIgnoreCase));
+if (deepLink is not null)
+{
+    var runningPort = new[] { cfg.HttpPort, cfg.HttpFallbackPort, 9080 }
+        .FirstOrDefault(p => ProtocolService.IsHostRunning(p).GetAwaiter().GetResult(), 0);
+    if (runningPort != 0)
+    {
+        // A host is already serving — just open the folder and exit.
+        ProtocolService.OpenInBrowser(ProtocolService.ToLocalUrl(deepLink, runningPort));
+        return;
+    }
+    // No host yet: fall through and start one, then open the link once listening.
+}
+
 var cert = CertificateService.GetOrCreate(cfg, out var caPath);
 
 var httpsPort = FirstFreePort(cfg.HttpsPort, cfg.HttpsFallbackPort, 9443);
@@ -49,6 +67,7 @@ builder.Services.AddSingleton<SearchService>();
 builder.Services.AddSingleton<PasteZoneService>();
 builder.Services.AddSingleton<AiService>();
 builder.Services.AddSingleton<SecurityService>();
+builder.Services.AddSingleton<PairingService>();
 builder.Services.AddSingleton<VaultService>();
 builder.Services.AddSingleton<UpdateService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<UpdateService>());
@@ -70,7 +89,7 @@ app.Use(async (ctx, next) =>
         ctx.Response.Headers.AccessControlAllowOrigin = origin;
         ctx.Response.Headers.AccessControlAllowCredentials = "true";
         ctx.Response.Headers.AccessControlAllowMethods = "GET,POST,PUT,DELETE,OPTIONS";
-        ctx.Response.Headers.AccessControlAllowHeaders = "Content-Type,Range";
+        ctx.Response.Headers.AccessControlAllowHeaders = "Content-Type,Range,Authorization";
         ctx.Response.Headers.AccessControlExposeHeaders = "Content-Disposition,Content-Length,Content-Range";
         ctx.Response.Headers.Vary = "Origin";
         if (HttpMethods.IsOptions(ctx.Request.Method))
@@ -98,8 +117,10 @@ app.Use(async (ctx, next) =>
 {
     var path = ctx.Request.Path;
     var security = ctx.RequestServices.GetRequiredService<SecurityService>();
+    var pairing = ctx.RequestServices.GetRequiredService<PairingService>();
     var publicPath =
         path.StartsWithSegments("/api/auth") ||
+        path.StartsWithSegments("/api/pair") ||
         path == "/api/system/ca.crt" ||
         path == "/api/system/bootstrap" ||
         path == "/api/system/setup/windows" ||
@@ -107,14 +128,18 @@ app.Use(async (ctx, next) =>
         path == "/api/system/app/current" ||
         path.StartsWithSegments("/api/system/app") ||
         !path.StartsWithSegments("/api") && !path.StartsWithSegments("/dav");
-    if (publicPath || security.IsAuthenticated(ctx))
+    var isLocal = ctx.Connection.RemoteIpAddress is { } rip && IPAddress.IsLoopback(rip);
+    var paired = !cfg.RequirePairing || isLocal || pairing.IsAuthorized(ctx);
+    if (publicPath || (paired && security.IsAuthenticated(ctx)))
     {
         await next();
         return;
     }
 
     ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
-    await ctx.Response.WriteAsJsonAsync(new { error = "Connection PIN required." });
+    await ctx.Response.WriteAsJsonAsync(paired
+        ? new { error = "Connection PIN required.", reason = "pin" }
+        : new { error = "Pair this device with the host code.", reason = "pair" });
 });
 
 // Web UI is embedded in the executable (single portable file)
@@ -137,11 +162,19 @@ app.MapPasteApi();
 app.MapAiApi();
 app.MapSystemApi();
 app.MapAuthApi();
+app.MapPairApi();
 app.MapVaultApi();
 app.MapSyncApi();
 app.MapDav();
 
 PrintBanner(cfg, httpsPort, httpPort);
+ProtocolService.RegisterWindows(app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Protocol"));
+if (deepLink is not null)
+    app.Lifetime.ApplicationStarted.Register(() =>
+        ProtocolService.OpenInBrowser(ProtocolService.ToLocalUrl(deepLink, httpPort)));
+var pairingBanner = app.Services.GetRequiredService<PairingService>().CurrentCode();
+Console.WriteLine($"  PAIRING CODE     : {pairingBanner.Code}   (cycles every 60 s — live code & QR on the host's Connect & Setup tab)");
+Console.WriteLine();
 var firewallLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Firewall");
 var firewallReady = FirewallService.EnsureWindowsRules(httpPort, httpsPort, firewallLogger);
 if (!firewallReady)

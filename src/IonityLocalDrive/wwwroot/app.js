@@ -8,11 +8,16 @@ let API_ORIGIN = isRemotePwa
   ? (new URLSearchParams(location.search).get('server') || localStorage.getItem('ionityServer') || '')
   : '';
 API_ORIGIN = API_ORIGIN.replace(/\/+$/, '');
+let DEVICE_TOKEN = localStorage.getItem('ionityDeviceToken') || '';
 const apiUrl = path => API_ORIGIN && (path.startsWith('/api/') || path.startsWith('/dav'))
   ? API_ORIGIN + path
   : path;
-const netFetch = (url, options = {}) =>
-  fetch(apiUrl(url), { credentials: 'include', ...options });
+const netFetch = (url, options = {}) => {
+  const opts = { credentials: 'include', ...options };
+  if (DEVICE_TOKEN)
+    opts.headers = { Authorization: 'Bearer ' + DEVICE_TOKEN, ...(opts.headers || {}) };
+  return fetch(apiUrl(url), opts);
+};
 const api = {
   async get(url) { const r = await netFetch(url); if (!r.ok) throw await err(r); return r.json(); },
   async post(url, body) {
@@ -22,6 +27,61 @@ const api = {
   async del(url) { const r = await netFetch(url, { method: 'DELETE' }); if (!r.ok) throw await err(r); }
 };
 async function err(r) { try { const j = await r.json(); return new Error(j.error || r.statusText); } catch { return new Error(r.statusText); } }
+
+/* ==================== SSH-style pairing crypto (plain-HTTP safe) ==================== */
+/* Compact SHA-256 + HMAC — crypto.subtle is unavailable on http://, so we bring our own. */
+const sha256 = (() => {
+  const K = new Uint32Array(64), H0 = new Uint32Array(8);
+  (() => {
+    const isPrime = n => { for (let i = 2; i * i <= n; i++) if (n % i === 0) return false; return true; };
+    const frac = (x, p) => ((x - Math.floor(x)) * 0x100000000) | 0;
+    for (let n = 2, i = 0; i < 64; n++) if (isPrime(n)) {
+      if (i < 8) H0[i] = frac(Math.sqrt(n));
+      K[i++] = frac(Math.cbrt(n));
+    }
+  })();
+  const rr = (x, n) => (x >>> n) | (x << (32 - n));
+  return bytes => {
+    const l = bytes.length, bl = l * 8;
+    const data = new Uint8Array(((l + 8) >> 6 << 6) + 64);
+    data.set(bytes); data[l] = 0x80;
+    new DataView(data.buffer).setUint32(data.length - 4, bl >>> 0);
+    new DataView(data.buffer).setUint32(data.length - 8, Math.floor(bl / 0x100000000));
+    const H = H0.slice(), w = new Uint32Array(64), dv = new DataView(data.buffer);
+    for (let off = 0; off < data.length; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+      for (let i = 16; i < 64; i++) {
+        const s0 = rr(w[i-15],7) ^ rr(w[i-15],18) ^ (w[i-15]>>>3);
+        const s1 = rr(w[i-2],17) ^ rr(w[i-2],19) ^ (w[i-2]>>>10);
+        w[i] = (w[i-16] + s0 + w[i-7] + s1) | 0;
+      }
+      let [a,b,c,d,e,f,g,h] = H;
+      for (let i = 0; i < 64; i++) {
+        const S1 = rr(e,6) ^ rr(e,11) ^ rr(e,25), ch = (e & f) ^ (~e & g);
+        const t1 = (h + S1 + ch + K[i] + w[i]) | 0;
+        const S0 = rr(a,2) ^ rr(a,13) ^ rr(a,22), mj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + mj) | 0;
+        h=g; g=f; f=e; e=(d+t1)|0; d=c; c=b; b=a; a=(t1+t2)|0;
+      }
+      H[0]=(H[0]+a)|0; H[1]=(H[1]+b)|0; H[2]=(H[2]+c)|0; H[3]=(H[3]+d)|0;
+      H[4]=(H[4]+e)|0; H[5]=(H[5]+f)|0; H[6]=(H[6]+g)|0; H[7]=(H[7]+h)|0;
+    }
+    const out = new Uint8Array(32), ov = new DataView(out.buffer);
+    for (let i = 0; i < 8; i++) ov.setUint32(i * 4, H[i]);
+    return out;
+  };
+})();
+function hmacSha256Hex(keyStr, msgStr) {
+  const te = new TextEncoder();
+  let key = te.encode(keyStr);
+  if (key.length > 64) key = sha256(key);
+  const ipad = new Uint8Array(64).fill(0x36), opad = new Uint8Array(64).fill(0x5c);
+  for (let i = 0; i < key.length; i++) { ipad[i] ^= key[i]; opad[i] ^= key[i]; }
+  const msg = te.encode(msgStr);
+  const inner = new Uint8Array(64 + msg.length); inner.set(ipad); inner.set(msg, 64);
+  const outer = new Uint8Array(96); outer.set(opad); outer.set(sha256(inner), 64);
+  return [...sha256(outer)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
 
 const state = {
   path: '',
@@ -436,6 +496,7 @@ function uploadFiles(files, dirPath) {
   const xhr = new XMLHttpRequest();
   xhr.withCredentials = true;
   xhr.open('POST', apiUrl('/api/fs/upload?path=' + encodeURIComponent(dirPath)));
+  if (DEVICE_TOKEN) xhr.setRequestHeader('Authorization', 'Bearer ' + DEVICE_TOKEN);
   const t = document.createElement('div');
   t.className = 'toast';
   t.innerHTML = `Uploading ${files.length} file(s)… <progress max="100" value="0"></progress>`;
@@ -478,7 +539,8 @@ function onEntryContext(e, ev) {
     ${single ? `<button data-act="rename">${icon('rename')}Rename</button>` : ''}
     <button data-act="delete">${icon('del')}Delete</button>
     <hr>
-    <button data-act="copyLink">${icon('link')}Copy direct link</button>`;
+    <button data-act="copyLink">${icon('link')}Copy direct link</button>
+    <button data-act="copyIonity">${icon('drive')}Copy Ionity link</button>`;
   m.hidden = false;
   const { innerWidth: w, innerHeight: h } = window;
   m.style.left = Math.min(ev.clientX, w - m.offsetWidth - 8) + 'px';
@@ -499,6 +561,12 @@ function ctxAction(act, e) {
     case 'copyLink': {
       const url = (API_ORIGIN || location.origin) + '/api/fs/download?path=' + encodeURIComponent(e.path);
       navigator.clipboard.writeText(url).then(() => toast('Link copied', 'ok'), () => toast(url));
+      break;
+    }
+    case 'copyIonity': {
+      // ionity://Shared/Photos — opens on any device with the app or PWA installed
+      const url = 'ionity://' + e.path.split('/').map(encodeURIComponent).join('/');
+      navigator.clipboard.writeText(url).then(() => toast('Ionity link copied — works on devices with the app installed', 'ok'), () => toast(url));
       break;
     }
   }
@@ -862,6 +930,8 @@ async function loadSetup() {
     : `<b style="color:var(--orange)">Host app is not elevated.</b><br>Run the Windows setup script as Administrator once to open Firewall ports ${info.httpPort}/${info.httpsPort}/5353.`;
   await refreshPinStatus();
   await refreshUpdateStatus();
+  refreshPairPanel();
+  refreshDeviceList();
 }
 
 $('#copyStorageBtn').addEventListener('click', () =>
@@ -913,6 +983,126 @@ $('#installUpdateBtn').addEventListener('click', async () => {
   } catch (e) { toast(e.message, 'err'); }
 });
 
+/* ============================ Wi-Fi pairing gate (SSH-style) ============================ */
+async function pairWithCode(code, name) {
+  const { nonce } = await api.get('/api/pair/challenge');
+  const proof = hmacSha256Hex(code, nonce);
+  const result = await api.post('/api/pair/complete', { nonce, proof, name });
+  if (result.token) {
+    DEVICE_TOKEN = result.token;
+    localStorage.setItem('ionityDeviceToken', DEVICE_TOKEN);
+  }
+  return result;
+}
+
+function deviceLabel() {
+  const ua = navigator.userAgent;
+  const os = /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iOS'
+    : /Windows/i.test(ua) ? 'Windows' : /Mac/i.test(ua) ? 'Mac' : /Linux/i.test(ua) ? 'Linux' : 'Device';
+  return os + ' · ' + (navigator.platform || 'browser');
+}
+
+async function ensurePaired() {
+  let status;
+  try { status = await api.get('/api/pair/status'); }
+  catch { return; } // older host without pairing
+  if (!status.required || status.paired) return;
+
+  // Scanned QR carries the current code: pair silently, no typing at all.
+  const scanned = new URLSearchParams(location.search).get('pair');
+  if (scanned && /^\d{6}$/.test(scanned)) {
+    try {
+      await pairWithCode(scanned, deviceLabel());
+      history.replaceState(null, '', location.pathname + location.hash);
+      toast('Device paired — welcome to Ionity Drive', 'ok');
+      return;
+    } catch { /* code cycled while scanning — fall through to manual entry */ }
+  }
+
+  $('#pairGate').hidden = false;
+  const boxes = $$('#pairCodeBoxes input');
+  boxes.forEach((b, i) => {
+    b.addEventListener('input', () => {
+      b.value = b.value.replace(/\D/g, '').slice(-1);
+      if (b.value && i < boxes.length - 1) boxes[i + 1].focus();
+    });
+    b.addEventListener('keydown', e => {
+      if (e.key === 'Backspace' && !b.value && i > 0) boxes[i - 1].focus();
+      if (e.key === 'Enter') $('#pairBtn').click();
+    });
+    b.addEventListener('paste', e => {
+      const digits = (e.clipboardData.getData('text').match(/\d/g) || []).slice(0, 6);
+      if (digits.length === 6) { boxes.forEach((x, j) => x.value = digits[j]); e.preventDefault(); boxes[5].focus(); }
+    });
+  });
+  boxes[0].focus();
+
+  await new Promise(resolve => {
+    $('#pairBtn').addEventListener('click', async () => {
+      const code = boxes.map(b => b.value).join('');
+      if (code.length !== 6) return ($('#pairError').textContent = 'Enter all 6 digits.');
+      $('#pairError').textContent = '';
+      try {
+        await pairWithCode(code, deviceLabel());
+        $('#pairGate').hidden = true;
+        toast('Device paired', 'ok');
+        resolve();
+      } catch (e) {
+        $('#pairError').textContent = e.message;
+        boxes.forEach(b => b.value = ''); boxes[0].focus();
+      }
+    });
+  });
+}
+
+/* Live cycling code + QR on the host's setup tab */
+let pairPanelTimer = null;
+async function refreshPairPanel() {
+  clearTimeout(pairPanelTimer);
+  if (state.view !== 'setup') return;
+  try {
+    const { code, secondsLeft } = await api.get('/api/pair/code');
+    $('#pairCodeLive').textContent = code.slice(0, 3) + ' ' + code.slice(3);
+    $('#pairCodeTimer').textContent = secondsLeft + 's';
+    $('#pairCodeRing').style.setProperty('--pct', (secondsLeft / 60 * 100).toFixed(1));
+    const info = state.sysInfo;
+    const host = (info && (info.primaryIp || info.ips[0])) || location.hostname;
+    const port = info && info.httpPort !== 80 ? ':' + info.httpPort : '';
+    const joinUrl = `http://${host}${port}/?pair=${code}`;
+    const qEl = $('#pairQr');
+    if (qEl.dataset.code !== code) {
+      qEl.dataset.code = code;
+      qEl.innerHTML = '';
+      if (window.QRCode) new QRCode(qEl, { text: joinUrl, width: 190, height: 190 });
+      qEl.title = joinUrl;
+      $('#pairJoinUrl').textContent = joinUrl;
+    }
+    pairPanelTimer = setTimeout(refreshPairPanel, secondsLeft > 3 ? 3000 : 800);
+  } catch {
+    $('#pairCodeLive').textContent = '· · ·';
+    pairPanelTimer = setTimeout(refreshPairPanel, 5000);
+  }
+}
+
+async function refreshDeviceList() {
+  try {
+    const devices = await api.get('/api/pair/devices');
+    $('#deviceList').innerHTML = devices.length === 0
+      ? '<p class="muted small">No devices paired yet — scan the code above from a phone.</p>'
+      : devices.map(d =>
+          `<div class="device-row"><span data-ic="phone"></span>
+             <div><b>${esc(d.name)}</b><br><span class="muted small">${esc(d.lastIp)} · last seen ${fmtDate(d.lastSeen)}</span></div>
+             <span class="spacer"></span>
+             <button class="tbtn danger" data-revoke="${esc(d.id)}" data-ic="del">Revoke</button>
+           </div>`).join('');
+    applyIcons($('#deviceList'));
+    $$('#deviceList [data-revoke]').forEach(btn => btn.addEventListener('click', async () => {
+      try { await api.del('/api/pair/devices/' + btn.dataset.revoke); toast('Device revoked', 'ok'); refreshDeviceList(); }
+      catch (e) { toast(e.message, 'err'); }
+    }));
+  } catch { $('#deviceList').innerHTML = ''; }
+}
+
 /* ============================ connection PIN gate ============================ */
 async function ensureAuthenticated() {
   const status = await api.get('/api/auth/status');
@@ -944,7 +1134,7 @@ async function ensureServer() {
 
   const tryConnect = async () => {
     if (!API_ORIGIN) throw new Error('Enter the secure local server address.');
-    const response = await fetch(API_ORIGIN + '/api/auth/status', { credentials: 'include' });
+    const response = await fetch(API_ORIGIN + '/api/pair/status', { credentials: 'include' });
     if (!response.ok) throw new Error(`Local server returned HTTP ${response.status}.`);
   };
 
@@ -960,8 +1150,8 @@ async function ensureServer() {
       errorBox.textContent = '';
       try {
         API_ORIGIN = input.value.trim().replace(/\/+$/, '');
-        if (!API_ORIGIN.startsWith('https://'))
-          throw new Error('Use the HTTPS address after installing the Ionity certificate.');
+        if (!/^https?:\/\//.test(API_ORIGIN))
+          API_ORIGIN = 'http://' + API_ORIGIN;
         await tryConnect();
         localStorage.setItem('ionityServer', API_ORIGIN);
         gate.hidden = true;
@@ -978,7 +1168,7 @@ async function ensureServer() {
 
 /* ============================ live updates (SSE) ============================ */
 function connectEvents() {
-  const es = new EventSource(apiUrl('/api/system/events'), { withCredentials: true });
+  const es = new EventSource(apiUrl('/api/system/events' + (DEVICE_TOKEN ? '?dt=' + encodeURIComponent(DEVICE_TOKEN) : '')), { withCredentials: true });
   es.onopen = () => $('#connBadge').classList.remove('off');
   es.onerror = () => $('#connBadge').classList.add('off');
   es.onmessage = ev => {
@@ -994,6 +1184,7 @@ function connectEvents() {
 /* ============================ boot ============================ */
 async function boot() {
   await ensureServer();
+  await ensurePaired();
   await ensureAuthenticated();
   connectEvents();
   try {
@@ -1004,6 +1195,12 @@ async function boot() {
       (info.freeBytes ? `${fmtSize(info.freeBytes)} free<br>` : '') +
       (info.replica ? `replica: on<br>` : '') + `<span class="mono small">v${esc(info.version || '')}</span>`;
   } catch { }
+  // web+ionity:// deep link forwarded by the PWA protocol handler
+  const openParam = new URLSearchParams(location.search).get('open');
+  if (openParam) {
+    const target = decodeURIComponent(openParam.replace(/^(web\+)?ionity:\/\//i, '')).replace(/^\/+|\/+$/g, '');
+    history.replaceState(null, '', location.pathname + (target ? '#' + target : ''));
+  }
   const hash = decodeURIComponent(location.hash.slice(1));
   await loadDir(hash || '');
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -302,11 +302,29 @@ kbd { background: var(--surface-2); border: 1px solid var(--line); border-radius
 #vaultFiles { margin-top: 14px; }
 .vault-entry { display: flex; align-items: center; gap: 9px; border-bottom: 1px solid var(--line); padding: 8px; }
 .vault-entry .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-#loginGate, #serverGate { position: fixed; inset: 0; z-index: 1000; background: rgba(4,5,9,.98); display: grid; place-items: center; }
+#loginGate, #serverGate, #pairGate { position: fixed; inset: 0; z-index: 1000; background: rgba(4,5,9,.98); display: grid; place-items: center; }
 .login-card { width: min(420px, 92vw); padding: 28px; border: 1px solid var(--line-strong); border-radius: 18px; background: var(--surface); box-shadow: var(--glow); text-align: center; }
 .login-card img { width: 170px; margin: 0 auto 12px; }
 .login-card .secure-input { display: block; width: 100%; margin: 16px 0 10px; }
 .login-card .tbtn { width: 100%; justify-content: center; padding: 11px; }
+
+/* Wi-Fi pairing */
+.pair-boxes { display: flex; gap: 8px; justify-content: center; margin: 18px 0 12px; }
+.pair-boxes input { width: 46px; height: 56px; text-align: center; font: 700 26px 'JetBrains Mono', monospace;
+  color: var(--ice); background: var(--bg-deep); border: 1px solid var(--line-strong); border-radius: 12px; outline: none; }
+.pair-boxes input:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(56,232,255,.15); }
+.pair-live { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; }
+#pairQr { padding: 10px; background: #fff; border-radius: 14px; line-height: 0; }
+.pair-code-wrap { flex: 1; min-width: 220px; }
+.pair-code-row { display: flex; align-items: center; gap: 16px; margin: 6px 0; }
+.pair-code-display { font: 700 40px 'JetBrains Mono', monospace; letter-spacing: 6px; color: var(--cyan);
+  text-shadow: 0 0 24px rgba(56,232,255,.35); }
+.pair-ring { --pct: 100; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center;
+  font: 600 12px 'JetBrains Mono', monospace; color: var(--ice);
+  background: conic-gradient(var(--cyan) calc(var(--pct) * 1%), var(--line) 0); }
+.pair-ring span { width: 42px; height: 42px; border-radius: 50%; background: var(--surface); display: grid; place-items: center; }
+.device-row { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+.device-row:last-child { border-bottom: none; }
 .login-error { min-height: 1.5em; color: var(--bad); }
 
 /* ---------- mobile ---------- */

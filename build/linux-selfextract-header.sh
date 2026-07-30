@@ -72,10 +72,16 @@ EOF
 Type=Application
 Name=Ionity Local Drive
 Comment=Wi-Fi share drive, PasteZone and AI file hub
-Exec=$APP_DIR/IonityLocalDrive
+Exec=$APP_DIR/IonityLocalDrive %u
 Terminal=true
 Categories=Network;FileTransfer;
+MimeType=x-scheme-handler/ionity;x-scheme-handler/web+ionity;
 EOF
+  command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null
+  command -v xdg-mime >/dev/null && {
+    xdg-mime default ionity-local-drive.desktop x-scheme-handler/ionity 2>/dev/null
+    xdg-mime default ionity-local-drive.desktop x-scheme-handler/web+ionity 2>/dev/null
+  }
   echo "Installed. Launch with: ionity-drive   (make sure ~/.local/bin is on your PATH)"
   exit 0
 fi

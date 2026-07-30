@@ -9,7 +9,7 @@
 <link rel="icon" href="assets/favicon.ico">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.1.1">
+<link rel="stylesheet" href="style.css?v=1.2.0">
 </head>
 <body>
 <div id="app">
@@ -184,6 +184,25 @@
     <section id="view-setup" class="view" hidden>
       <h2><span data-ic="setup"></span>Connect &amp; Setup</h2>
       <div class="ai-grid">
+        <div class="card wide pair-card">
+          <h3><span data-ic="qr"></span>Pair a device — scan &amp; you're in</h3>
+          <div class="pair-live">
+            <div id="pairQr"></div>
+            <div class="pair-code-wrap">
+              <p class="muted small">Or type this code on the other device — it cycles for security:</p>
+              <div class="pair-code-row">
+                <span id="pairCodeLive" class="pair-code-display">· · ·</span>
+                <span id="pairCodeRing" class="pair-ring"><span id="pairCodeTimer">60s</span></span>
+              </div>
+              <p class="muted small mono" id="pairJoinUrl"></p>
+              <p class="muted small">Works over plain Wi-Fi — no certificates. SSH-style proof: the code itself never travels over the network.</p>
+            </div>
+          </div>
+        </div>
+        <div class="card wide">
+          <h3><span data-ic="phone"></span>Authorized devices</h3>
+          <div id="deviceList"></div>
+        </div>
         <div class="card">
           <h3><span data-ic="qr"></span>Scan to open</h3>
           <div id="qrcode"></div>
@@ -202,7 +221,7 @@
              Linux: copy to /usr/local/share/ca-certificates &amp; run update-ca-certificates.</p>
         </div>
         <div class="card wide">
-          <h3><span data-ic="home"></span>Use the friendly name <span class="mono" id="domainLabel">ionity.local.home</span></h3>
+          <h3><span data-ic="home"></span>Use the friendly name <span class="mono" id="domainLabel">ionity.wifi-drive</span></h3>
           <p class="muted small">The <b>ionity.local</b> address works automatically (mDNS). For the friendly domain, add one hosts-file line per device — ready-made scripts:</p>
           <div class="row">
             <a class="tbtn" id="windowsSetupDownload" href="/api/system/setup/windows" download="ionity-setup.ps1" data-ic="download">Windows script (.ps1)</a>
@@ -269,6 +288,25 @@
     </div>
   </div>
 
+  <!-- Wi-Fi pairing gate -->
+  <div id="pairGate" hidden>
+    <div class="login-card">
+      <img src="assets/ionity-logo-transparent.png" alt="Ionity">
+      <h2>Join this Wi-Fi drive</h2>
+      <p class="muted">Enter the 6-digit code shown on the host screen — or scan its QR to skip typing.</p>
+      <div id="pairCodeBoxes" class="pair-boxes">
+        <input inputmode="numeric" maxlength="1" autocomplete="one-time-code">
+        <input inputmode="numeric" maxlength="1">
+        <input inputmode="numeric" maxlength="1">
+        <input inputmode="numeric" maxlength="1">
+        <input inputmode="numeric" maxlength="1">
+        <input inputmode="numeric" maxlength="1">
+      </div>
+      <button class="tbtn primary" id="pairBtn" data-ic="link">Pair this device</button>
+      <p id="pairError" class="login-error"></p>
+    </div>
+  </div>
+
   <!-- PIN login gate -->
   <div id="loginGate" hidden>
     <div class="login-card">
@@ -308,9 +346,9 @@
   <div id="toasts"></div>
 </div>
 
-<script src="icons.js?v=1.1.1"></script>
+<script src="icons.js?v=1.2.0"></script>
 <script src="lib-qrcode.min.js"></script>
 <script src="lib-marked.min.js"></script>
-<script src="app.js?v=1.1.1"></script>
+<script src="app.js?v=1.2.0"></script>
 </body>
 </html>

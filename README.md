@@ -14,7 +14,7 @@ _Native-AI · AIoT · Cloud · Edge — by [Ionity Global (Pty) Ltd](https://ion
 ## What it is
 
 Ionity Local Drive turns any Windows or Linux machine into a **local share drive** for your whole
-Wi-Fi network, reachable at **`https://ionity.local.home`** (or `https://ionity.local` via mDNS,
+Wi-Fi network, reachable at **`https://ionity.wifi-drive`** (or `https://ionity.local` via mDNS,
 or the LAN IP directly). Every phone, tablet and laptop opens the same beautiful web app —
 installable as a **PWA on Android/iOS** — no cloud, no accounts, no data leaving your network.
 
@@ -28,6 +28,8 @@ installable as a **PWA on Android/iOS** — no cloud, no accounts, no data leavi
 | 👁 **Opens all doc types** | Images, video, audio, PDF, **DOCX** (mammoth), **XLSX/CSV/ODS** (SheetJS), **Markdown**, HTML/SVG, code & text — all rendered offline in the browser |
 | 🔄 **Sync** | Delta **Folder Sync** (browser ↔ drive, only changed files, both directions) + **WebDAV** at `/dav` so the drive mounts natively in Windows Explorer, GNOME Files, and Android file managers |
 | 🌳 **Folder tree** | Lazy-loaded folder tree beside the file pane, kept in sync with the current folder |
+| 📶 **Scan-to-pair (SSH-style)** | Connect over plain Wi-Fi — no certificates. The host shows a 6-digit code + QR that cycles every 60 s; scanning pairs instantly. The code never travels over the network (HMAC challenge/response, like SSH keys). Paired devices appear in a revocable **Authorized devices** list |
+| 🔗 **ionity:// links** | Its own URL scheme: `ionity://Shared/Photos` opens that folder from anywhere — registered on Windows/Linux hosts automatically, `web+ionity://` handled by the installed PWA |
 | 🔐 **Top security** | Optional connection PIN/passphrase (PBKDF2-SHA256, 600k iterations), rate-limited login, HttpOnly sessions, strict security headers, and an authenticated AES-256-GCM Encrypted Vault |
 | 🛡 **Redundant** | Optional replica mirroring to a second disk with a self-healing sweep every 15 min; atomic writes everywhere |
 | ✨ **AI tools** | Duplicate finder (SHA-256), smart auto-tags (finance/screenshots/sensitive/stale/…), storage insights, and optional **Ask-AI chat** through any Ollama / OpenAI-compatible endpoint |
@@ -55,6 +57,9 @@ chmod +x ionity-local-drive-linux-arm64.sh
 ```
 
 Then open the address printed in the console from any device on the same Wi-Fi.
+On first connect, type the cycling 6-digit code from the host screen — or scan its QR
+to pair without typing. No certificate installation is needed for the HTTP + pairing flow;
+HTTPS remains available for devices that trust the Ionity CA.
 Everything lives next to the executable in `IonityDrive/` — fully portable.
 
 ### GitHub-hosted PWA
@@ -71,14 +76,14 @@ and Connect & Setup page show the selected fallback ports.
 ### The friendly domain
 
 `https://ionity.local` works automatically on most devices (built-in mDNS responder).
-For **`https://ionity.local.home`**, run the one-line hosts script from the app's
+For **`https://ionity.wifi-drive`**, run the one-line hosts script from the app's
 **Connect & Setup** tab (Windows `.ps1` / Linux `.sh`), and trust the CA from the same page.
 
 ## Configuration — `ionity.config.json`
 
 ```jsonc
 {
-  "Domain": "ionity.local.home",
+  "Domain": "ionity.wifi-drive",
   "HttpsPort": 443,            // auto-falls back to 8443 → 9443
   "StorageRoot": "",            // default: ./IonityDrive
   "ReplicaRoot": "D:/IonityMirror",  // optional second-disk redundancy

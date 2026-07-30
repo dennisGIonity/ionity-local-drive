@@ -6,7 +6,7 @@ namespace IonityLocalDrive.Services;
 
 /// <summary>
 /// Minimal mDNS responder: answers A/AAAA queries for "{name}.local" so phones/laptops on the
-/// same Wi-Fi resolve the server without any setup. (The friendly domain ionity.local.home is
+/// same Wi-Fi resolve the server without any setup. (The friendly domain ionity.wifi-drive is
 /// handled by the hosts-file installer scripts, since OS resolvers only use mDNS for *.local.)
 /// </summary>
 public sealed class MdnsService : BackgroundService

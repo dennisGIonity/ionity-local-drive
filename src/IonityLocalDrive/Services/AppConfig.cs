@@ -5,7 +5,7 @@ namespace IonityLocalDrive.Services;
 
 public sealed class AppConfig
 {
-    public string Domain { get; set; } = "ionity.local.home";
+    public string Domain { get; set; } = "ionity.wifi-drive";
     public string MdnsName { get; set; } = "ionity";
     public int HttpsPort { get; set; } = 443;
     public int HttpsFallbackPort { get; set; } = 8443;
@@ -33,6 +33,8 @@ public sealed class AppConfig
     // Optional connection PIN. Only a salted PBKDF2 hash is persisted.
     public string? PinSalt { get; set; }
     public string? PinHash { get; set; }
+    /// <summary>SSH-style Wi-Fi pairing: devices join by scanning the cycling code. No certificates needed.</summary>
+    public bool RequirePairing { get; set; } = true;
     public string[] AllowedPwaOrigins { get; set; } =
     [
         "https://ionity-global-pty-ltd.github.io",
