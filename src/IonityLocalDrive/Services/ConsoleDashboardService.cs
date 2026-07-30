@@ -66,6 +66,16 @@ public sealed class ConsoleDashboardService : IHostedService
         }
     }
 
+    private static readonly string[] Logo =
+    {
+        @"  ██╗ ██████╗ ███╗   ██╗██╗████████╗██╗   ██╗",
+        @"  ██║██╔═══██╗████╗  ██║██║╚══██╔══╝╚██╗ ██╔╝",
+        @"  ██║██║   ██║██╔██╗ ██║██║   ██║    ╚████╔╝ ",
+        @"  ██║██║   ██║██║╚██╗██║██║   ██║     ╚██╔╝  ",
+        @"  ██║╚██████╔╝██║ ╚████║██║   ██║      ██║   ",
+        @"  ╚═╝ ╚═════╝ ╚═╝  ╚═══╝╚═╝   ╚═╝      ╚═╝   ",
+    };
+
     private void Draw(LinkedList<(string Text, ConsoleColor Color)> tail)
     {
         var width = Math.Max(60, Console.WindowWidth);
@@ -74,22 +84,39 @@ public sealed class ConsoleDashboardService : IHostedService
 
         Console.CursorVisible = false;
         Console.SetCursorPosition(0, 0);
-
-        // ── top: fixed report ────────────────────────────────────────────
         Console.BackgroundColor = ConsoleColor.Black;
-        Console.ForegroundColor = ConsoleColor.Cyan;
-        Console.WriteLine(Fit("  IONITY LOCAL DRIVE — host report                    www.ionity.co.za"));
+
+        var used = 0;
+        void Write(string s) { Console.WriteLine(Fit(s)); used++; }
+
+        // ── top: IONITY CMD art logo (shown when the window is tall enough) ──
+        var showLogo = height >= 26 && width >= 48;
+        if (showLogo)
+        {
+            Console.ForegroundColor = ConsoleColor.Cyan;
+            foreach (var line in Logo) Write(line);
+            Console.ForegroundColor = ConsoleColor.DarkCyan;
+            Write("  LOCAL DRIVE — your Wi-Fi share, PasteZone & AI file hub          www.ionity.co.za");
+        }
+        else
+        {
+            Console.ForegroundColor = ConsoleColor.Cyan;
+            Write("  IONITY LOCAL DRIVE — host report                    www.ionity.co.za");
+        }
+
+        // ── fixed report ────────────────────────────────────────────────
         Console.ForegroundColor = ConsoleColor.DarkCyan;
-        Console.WriteLine(Fit(new string('─', width - 2)));
+        Write(new string('─', width - 2));
         Console.ForegroundColor = ConsoleColor.Gray;
-        var reportRows = Math.Min(_logs.Report.Count, height / 2 - 3);
+        var reportBudget = Math.Max(3, height / 2 - used - 1);
+        var reportRows = Math.Min(_logs.Report.Count, reportBudget);
         for (var i = 0; i < reportRows; i++)
-            Console.WriteLine(Fit("  " + _logs.Report[i]));
+            Write("  " + _logs.Report[i]);
         Console.ForegroundColor = ConsoleColor.DarkCyan;
-        Console.WriteLine(Fit(new string('─', width - 2)));
+        Write(new string('─', width - 2));
 
         // ── middle: scrolling log tail ───────────────────────────────────
-        var logRows = height - (reportRows + 3) - 2;
+        var logRows = Math.Max(1, height - used - 2);
         var lines = tail.ToArray();
         var start = Math.Max(0, lines.Length - logRows);
         for (var i = 0; i < logRows; i++)

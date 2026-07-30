@@ -12,18 +12,24 @@ public sealed class VaultService
     private const int ChunkSize = 4 * 1024 * 1024;
     private const int Iterations = 600_000;
     private readonly AppConfig _cfg;
+    private readonly ShareService _share;
     private readonly object _gate = new();
     private byte[]? _key;
     private DateTimeOffset _unlockedUntil;
 
-    private string Root => Path.Combine(_cfg.DataDir, "vault");
+    private string Root => string.IsNullOrWhiteSpace(_cfg.VaultRoot)
+        ? Path.Combine(_cfg.DataDir, "vault")
+        : _cfg.VaultRoot;
     private string MetadataPath => Path.Combine(Root, "vault.json");
 
-    public VaultService(AppConfig cfg)
+    public VaultService(AppConfig cfg, ShareService share)
     {
         _cfg = cfg;
+        _share = share;
         Directory.CreateDirectory(Root);
     }
+
+    public string Location => Root;
 
     public bool Configured => File.Exists(MetadataPath);
     public bool Unlocked
@@ -178,6 +184,66 @@ public sealed class VaultService
         RequireKey(clearAfterCopy: true);
         var path = Resolve(name);
         if (File.Exists(path)) File.Delete(path);
+    }
+
+    /// <summary>Move the whole encrypted vault store (metadata + all .ionv blobs) to a new folder.
+    /// Only ciphertext is moved, so this works whether the vault is locked or unlocked.</summary>
+    public void ChangeLocation(string newDir)
+    {
+        if (string.IsNullOrWhiteSpace(newDir) || !Path.IsPathFullyQualified(newDir))
+            throw new ArgumentException("Provide a full folder path for the vault, e.g. D:\\IonitySecure.");
+        var target = Path.GetFullPath(newDir);
+        var current = Path.GetFullPath(Root);
+        if (string.Equals(target, current, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            return;
+
+        // Refuse to nest the vault inside the shared drive (would expose ciphertext via the file browser/WebDAV).
+        var storage = Path.GetFullPath(_cfg.StorageRoot);
+        if (target.StartsWith(storage, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new ArgumentException("Choose a folder OUTSIDE the shared drive so encrypted files stay private.");
+
+        lock (_gate)
+        {
+            Directory.CreateDirectory(target);
+            foreach (var src in Directory.EnumerateFiles(current, "*.ionv").Concat(new[] { MetadataPath }.Where(File.Exists)))
+            {
+                var dest = Path.Combine(target, Path.GetFileName(src));
+                File.Move(src, dest, overwrite: true);
+            }
+            _cfg.VaultRoot = target;
+            _cfg.Save();
+        }
+    }
+
+    /// <summary>Encrypt an existing shared-drive file into the vault, optionally deleting the plaintext original (a true move).</summary>
+    public async Task ImportFromDriveAsync(string relativePath, bool deleteOriginal, CancellationToken ct)
+    {
+        if (!Unlocked) throw new UnauthorizedAccessException("Vault is locked.");
+        var source = _share.Resolve(relativePath);
+        if (!File.Exists(source)) throw new FileNotFoundException(relativePath);
+        var name = Path.GetFileName(source);
+        await using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, ChunkSize, true))
+            await SaveAsync(name, input, ct);
+        if (deleteOriginal)
+        {
+            try { File.Delete(source); } catch { /* keep the encrypted copy even if the original is locked */ }
+        }
+    }
+
+    /// <summary>Decrypt a vault entry back out into a folder of the shared drive (a move out of the vault).</summary>
+    public async Task ExportToDriveAsync(string name, string destRelativeDir, bool removeFromVault, CancellationToken ct)
+    {
+        if (!Unlocked) throw new UnauthorizedAccessException("Vault is locked.");
+        var temp = await DecryptToTempAsync(name, ct);
+        try
+        {
+            var destDir = _share.Resolve(destRelativeDir);
+            Directory.CreateDirectory(destDir);
+            var dest = Path.Combine(destDir, ShareService.SanitizeName(name));
+            File.Move(temp, dest, overwrite: true);
+        }
+        finally { try { if (File.Exists(temp)) File.Delete(temp); } catch { } }
+        if (removeFromVault) Delete(name);
     }
 
     private string Resolve(string name)

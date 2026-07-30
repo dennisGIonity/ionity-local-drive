@@ -12,6 +12,8 @@ public sealed class AppConfig
     public int HttpPort { get; set; } = 80;
     public int HttpFallbackPort { get; set; } = 8080;
     public string StorageRoot { get; set; } = "";
+    /// <summary>Optional custom folder for the encrypted vault store. Defaults to ionity-data/vault.</summary>
+    public string? VaultRoot { get; set; }
     /// <summary>Optional second path (other disk / NAS) mirrored for redundancy.</summary>
     public string? ReplicaRoot { get; set; }
     public bool EnableMdns { get; set; } = true;

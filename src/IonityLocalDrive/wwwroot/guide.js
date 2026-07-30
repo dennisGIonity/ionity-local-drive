@@ -113,6 +113,21 @@ const GUIDE_KB = [
     q: 'friendly domain ionity wifi storage host dns name masked cannot resolve hosts file',
     t: 'The ionity.wifi.storage friendly name',
     a: 'ionity.wifi.storage is a masked local name — it is NOT a public domain and .storage is a real TLD, so it will not resolve on its own. Make it work per device with: Connect & Setup → “Add friendly domain (hosts file)”, which runs a ready-made script mapping the name to this host’s LAN IP. Zero-config alternatives that always work: the direct LAN IP and https://ionity.local (mDNS). The friendly name is cosmetic masking of the IP; the real security comes from the private CA + HTTPS + pairing, not from the name.'
+  },
+  {
+    q: 'install app android iphone ipad ios pwa home screen get the app download',
+    t: 'Get the App (iOS / Android)',
+    a: 'Open the Get the App tab. Android (Chrome): tap “Install app on this device”, or menu ⋮ → Install app / Add to Home screen. iPhone/iPad (Safari): Share → Add to Home Screen, then install the certificate profile for the green padlock. It is a full offline PWA — no App Store/Play Store needed. Desktop: Windows one-click installer and GitHub releases are on the same tab.'
+  },
+  {
+    q: 'vault location move choose disk second drive nas sd card where stored relocate',
+    t: 'Vault location & moving files',
+    a: 'In Encrypted Vault → “Vault storage location” you can move the whole encrypted store to another disk/SD/NAS folder (it physically relocates all ciphertext; pick a path OUTSIDE the shared drive). You can also “Move a Drive file in…” to encrypt an existing file into the vault (optionally deleting the plaintext original), and “Move to Drive” to decrypt an entry back out to a folder. Only the host machine can change the vault location.'
+  },
+  {
+    q: 'ai tools secrets scanner organize summarize duplicate tags insights sensitive',
+    t: 'AI Tools',
+    a: 'All offline: Duplicate finder (SHA-256), Smart tags, Storage insights, Sensitive-data scanner (flags exposed keys/tokens/passwords/emails before you share), Smart organizer (sorts loose files into Images/Documents/Videos/… — preview then apply), and a Document summarizer (extractive key sentences). “Ask AI about your files” is optional and only needs a local Ollama or OpenAI-compatible endpoint set in ionity.config.json.'
   }
 ];
 

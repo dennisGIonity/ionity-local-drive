@@ -9,7 +9,7 @@
 <link rel="icon" href="assets/favicon.ico">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.5.0">
+<link rel="stylesheet" href="style.css?v=1.5.1">
 </head>
 <body>
 <div id="app">
@@ -32,6 +32,7 @@
     <button class="nav-item" data-view="vault" data-ic="shield">Encrypted Vault</button>
     <button class="nav-item" data-view="ai" data-ic="ai">AI Tools</button>
     <button class="nav-item" data-view="sync" data-ic="sync">Sync</button>
+    <button class="nav-item" data-view="getapp" data-ic="phone">Get the App</button>
     <button class="nav-item" data-view="setup" data-ic="setup">Connect &amp; Setup</button>
     <div id="statsBox" class="muted"></div>
   </nav>
@@ -102,12 +103,25 @@
           <div id="vaultOpen" hidden>
             <div class="row">
               <button class="tbtn primary" id="vaultUploadBtn" data-ic="upload">Encrypt files into Vault</button>
+              <button class="tbtn" id="vaultImportBtn" data-ic="folderShared">Move a Drive file in…</button>
               <button class="tbtn" id="vaultLockBtn" data-ic="shield">Lock now</button>
               <span class="muted small">Encrypted files are separate from normal Drive/WebDAV files.</span>
             </div>
             <div id="vaultFiles"></div>
           </div>
           <input type="file" id="vaultPicker" multiple hidden>
+        </div>
+        <div class="card wide">
+          <h3><span data-ic="drive"></span>Vault storage location</h3>
+          <p class="muted small">Choose where the encrypted vault physically lives — e.g. a second disk, SD card or NAS folder. Changing it <b>moves</b> every encrypted file to the new folder. Pick a path <i>outside</i> the shared drive so ciphertext stays private.</p>
+          <div class="row">
+            <code id="vaultLocation" class="storage-path"></code>
+          </div>
+          <div class="row">
+            <input id="vaultLocationInput" type="text" placeholder="e.g. D:\IonitySecureVault">
+            <button class="tbtn warm" id="vaultMoveBtn" data-ic="sync">Move vault here</button>
+          </div>
+          <p class="muted small">Only settable from the host machine itself.</p>
         </div>
       </div>
     </section>
@@ -133,6 +147,30 @@
           <p class="muted small">What's eating your drive — by type, largest and stale files.</p>
           <button class="tbtn primary" id="aiInsightBtn">Analyze drive</button>
           <div id="aiInsightOut" class="ai-out"></div>
+        </div>
+        <div class="card">
+          <h3><span data-ic="shield"></span>Sensitive-data scanner</h3>
+          <p class="muted small">Finds exposed secrets &amp; PII (keys, tokens, passwords, emails) in text/code before you share. Fully offline.</p>
+          <button class="tbtn primary" id="aiSecretBtn">Scan current folder</button>
+          <div id="aiSecretOut" class="ai-out"></div>
+        </div>
+        <div class="card">
+          <h3><span data-ic="folderShared"></span>Smart organizer</h3>
+          <p class="muted small">Sorts loose files into type folders (Images/, Documents/, Videos/…). Preview first, then apply.</p>
+          <div class="row">
+            <button class="tbtn primary" id="aiOrganizeBtn">Preview plan</button>
+            <button class="tbtn warm" id="aiOrganizeApplyBtn" hidden data-ic="sync">Apply &amp; move</button>
+          </div>
+          <div id="aiOrganizeOut" class="ai-out"></div>
+        </div>
+        <div class="card">
+          <h3><span data-ic="chat"></span>Document summarizer</h3>
+          <p class="muted small">Extractive summary of a text/markdown/code file — key sentences, no internet.</p>
+          <div class="row">
+            <input id="aiSummPath" type="text" placeholder="e.g. Shared/notes.md">
+            <button class="tbtn primary" id="aiSummBtn" data-ic="send">Summarize</button>
+          </div>
+          <div id="aiSummOut" class="ai-out"></div>
         </div>
         <div class="card wide">
           <h3><span data-ic="chat"></span>Drive Guide <span class="muted small">— built-in assistant, works fully offline</span></h3>
@@ -187,6 +225,56 @@
         <div class="card">
           <h3><span data-ic="shield"></span>Replica redundancy</h3>
           <p class="muted small" id="replicaInfo">Every change is mirrored to a second disk when <span class="mono">ReplicaRoot</span> is set in <span class="mono">ionity.config.json</span> — plus a self-healing full sync every 15 min.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ GET THE APP (iOS / Android / Desktop) ============ -->
+    <section id="view-getapp" class="view" hidden>
+      <h2><span data-ic="phone"></span>Get the App — iPhone, iPad &amp; Android</h2>
+      <div class="ai-grid">
+        <div class="card wide">
+          <h3><span data-ic="download"></span>Install on this device now</h3>
+          <p class="muted small">Ionity Local Drive is a full installable app (PWA). It installs straight from the browser — no App Store or Play Store needed, works fully offline, and appears with its own icon on your home screen.</p>
+          <div class="row wrap">
+            <button class="tbtn primary" id="installPwaBtn2" data-ic="download">Install app on this device</button>
+            <span id="getappState" class="muted small"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3><span data-ic="phone"></span>Android</h3>
+          <ol class="small">
+            <li>Open this drive in <b>Chrome</b> (same Wi-Fi).</li>
+            <li>Tap the <b>Install app</b> button above — or Chrome menu <b>⋮ → Install app / Add to Home screen</b>.</li>
+            <li>Launch <b>Ionity Local Drive</b> from your home screen like any app.</li>
+          </ol>
+          <p class="muted small">Prefer a file-manager mount? Any WebDAV app (CX, Solid, Material Files) → see the Sync tab.</p>
+        </div>
+
+        <div class="card">
+          <h3><span data-ic="phone"></span>iPhone / iPad</h3>
+          <ol class="small">
+            <li>Open this drive in <b>Safari</b> (same Wi-Fi).</li>
+            <li>Tap <b>Share</b> <span class="mono">⬆︎</span> → <b>Add to Home Screen</b> → <b>Add</b>.</li>
+            <li>For the green padlock, also install the certificate profile below.</li>
+          </ol>
+          <a class="tbtn" id="iosProfileBtn" href="/api/system/ca.mobileconfig" data-ic="shield">iPhone/iPad: 1-tap certificate profile</a>
+        </div>
+
+        <div class="card">
+          <h3><span data-ic="qr"></span>Open on a phone</h3>
+          <div id="getappQr"></div>
+          <p class="muted small">Point the phone camera at this code (same Wi-Fi) to open the drive, then install it with the steps here.</p>
+        </div>
+
+        <div class="card wide">
+          <h3><span data-ic="drive"></span>Desktop &amp; portable</h3>
+          <p class="muted small">Windows and Linux run the same drive as a portable app or one-click install.</p>
+          <div class="row wrap">
+            <a class="tbtn warm" href="/api/system/app/install/windows" download="Install-IonityLocalDrive.ps1" data-ic="download">Windows one-click installer</a>
+            <a class="tbtn" href="https://github.com/Ionity-Global-Pty-Ltd/ionity-local-drive/releases/latest" target="_blank" rel="noopener" data-ic="globe">All downloads (GitHub releases)</a>
+          </div>
         </div>
       </div>
     </section>
@@ -376,10 +464,10 @@
   <div id="toasts"></div>
 </div>
 
-<script src="icons.js?v=1.5.0"></script>
+<script src="icons.js?v=1.5.1"></script>
 <script src="lib-qrcode.min.js"></script>
 <script src="lib-marked.min.js"></script>
-<script src="app.js?v=1.5.0"></script>
-<script src="guide.js?v=1.5.0"></script>
+<script src="app.js?v=1.5.1"></script>
+<script src="guide.js?v=1.5.1"></script>
 </body>
 </html>

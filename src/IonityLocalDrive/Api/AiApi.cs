@@ -26,6 +26,31 @@ public static class AiApi
 
         g.MapGet("/insights", (AiService ai) => Results.Ok(ai.Insights()));
 
+        g.MapGet("/scan-secrets", (AiService ai, string? path) =>
+        {
+            try { return Results.Ok(new { findings = ai.ScanSecrets(path) }); }
+            catch (UnauthorizedAccessException e) { return Results.BadRequest(new { error = e.Message }); }
+        });
+
+        g.MapGet("/organize/plan", (AiService ai, string? path) =>
+        {
+            try { return Results.Ok(new { plan = ai.OrganizePlan(path) }); }
+            catch (UnauthorizedAccessException e) { return Results.BadRequest(new { error = e.Message }); }
+        });
+
+        g.MapPost("/organize/apply", (AiService ai, [FromBody] ScopeBody body) =>
+        {
+            try { return Results.Ok(new { moved = ai.ApplyOrganize(body.Path) }); }
+            catch (UnauthorizedAccessException e) { return Results.BadRequest(new { error = e.Message }); }
+        });
+
+        g.MapGet("/summarize", (AiService ai, string path) =>
+        {
+            try { return Results.Ok(ai.Summarize(path)); }
+            catch (FileNotFoundException) { return Results.NotFound(new { error = "File not found." }); }
+            catch (UnauthorizedAccessException e) { return Results.BadRequest(new { error = e.Message }); }
+        });
+
         g.MapPost("/ask", async ([FromBody] AskBody body, AiService ai, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(body.Question)) return Results.BadRequest(new { error = "Empty question" });
@@ -35,4 +60,5 @@ public static class AiApi
     }
 
     public record AskBody(string Question, string? Path);
+    public record ScopeBody(string? Path);
 }

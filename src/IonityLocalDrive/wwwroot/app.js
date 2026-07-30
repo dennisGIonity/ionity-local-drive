@@ -152,6 +152,7 @@ function switchView(name) {
   if (name === 'paste') loadPaste();
   if (name === 'vault') loadVault();
   if (name === 'ai') refreshAiStatus();
+  if (name === 'getapp') loadGetApp();
   if (name === 'setup') loadSetup();
   if (name === 'sync') loadSyncView();
 }
@@ -825,6 +826,53 @@ $('#aiInsightBtn').addEventListener('click', async () => {
   } catch (e) { out.textContent = e.message; }
 });
 
+$('#aiSecretBtn').addEventListener('click', async () => {
+  const out = $('#aiSecretOut'); out.textContent = 'Scanning…';
+  try {
+    const d = await api.get('/api/ai/scan-secrets?path=' + encodeURIComponent(state.path));
+    if (!d.findings.length) { out.innerHTML = '<span style="color:var(--good)">No exposed secrets or PII found.</span>'; return; }
+    out.innerHTML = d.findings.map(f => {
+      const col = f.severity === 'high' ? 'var(--bad)' : f.severity === 'medium' ? 'var(--warn,#e0a000)' : 'var(--muted)';
+      const hits = Object.entries(f.hits).map(([k, v]) => `<span class="tag">${esc(k)}×${v}</span>`).join('');
+      return `<div class="card" style="margin:6px 0;border-left:3px solid ${col}"><b style="color:${col}">${esc(f.severity.toUpperCase())}</b> <span class="mono small">${esc(f.path)}</span><br>${hits}</div>`;
+    }).join('');
+  } catch (e) { out.textContent = e.message; }
+});
+
+$('#aiOrganizeBtn').addEventListener('click', async () => {
+  const out = $('#aiOrganizeOut'); out.textContent = 'Planning…';
+  try {
+    const d = await api.get('/api/ai/organize/plan?path=' + encodeURIComponent(state.path));
+    if (!d.plan.length) { out.textContent = 'Nothing to reorganize here.'; $('#aiOrganizeApplyBtn').hidden = true; return; }
+    out.innerHTML = `<b>${d.plan.length}</b> file(s) will move:<table>` +
+      d.plan.slice(0, 200).map(p => `<tr><td class="mono small">${esc(p.from)}</td><td>→</td><td class="mono small">${esc(p.to)}</td></tr>`).join('') + '</table>';
+    $('#aiOrganizeApplyBtn').hidden = false;
+  } catch (e) { out.textContent = e.message; }
+});
+$('#aiOrganizeApplyBtn').addEventListener('click', async () => {
+  const out = $('#aiOrganizeOut');
+  try {
+    const d = await api.post('/api/ai/organize/apply', { path: state.path });
+    toast(`Organized — moved ${d.moved} file(s)`, 'ok');
+    $('#aiOrganizeApplyBtn').hidden = true;
+    out.textContent = `Moved ${d.moved} file(s) into type folders.`;
+    if (state.view === 'files') loadDir(state.path);
+  } catch (e) { toast(e.message, 'err'); }
+});
+
+$('#aiSummBtn').addEventListener('click', summarizeDoc);
+$('#aiSummPath').addEventListener('keydown', e => { if (e.key === 'Enter') summarizeDoc(); });
+async function summarizeDoc() {
+  const p = $('#aiSummPath').value.trim();
+  const out = $('#aiSummOut');
+  if (!p) { out.textContent = 'Enter a file path, e.g. Shared/notes.md'; return; }
+  out.innerHTML = '<div class="ai-answer">Summarizing…</div>';
+  try {
+    const d = await api.get('/api/ai/summarize?path=' + encodeURIComponent(p));
+    out.innerHTML = `<div class="ai-answer">${esc(d.summary || d.note || 'Nothing to summarize.')}</div>`;
+  } catch (e) { out.innerHTML = `<div class="ai-answer">${esc(e.message)}</div>`; }
+}
+
 $('#aiAskBtn').addEventListener('click', askAi);
 $('#aiQuestion').addEventListener('keydown', e => { if (e.key === 'Enter') askAi(); });
 async function askAi() {
@@ -850,18 +898,43 @@ function loadSyncView() {
     $('#syncPickBtn').disabled = true;
     $('#syncFolderName').textContent = 'Folder sync needs Chrome/Edge (File System Access API). WebDAV mounting works everywhere.';
   }
+}
 
-  /* ============================ encrypted vault ============================ */
-  async function loadVault() {
+/* ============================ encrypted vault ============================ */
+async function loadVault() {
     try {
       const status = await api.get('/api/vault/status');
       $('#vaultLocked').hidden = status.unlocked;
       $('#vaultOpen').hidden = !status.unlocked;
       $('#vaultUnlockBtn').textContent = status.configured ? 'Unlock Vault' : 'Configure Vault';
       applyIcons($('#view-vault'));
+      try { const loc = await api.get('/api/vault/location'); $('#vaultLocation').textContent = loc.location; } catch { }
       if (status.unlocked) await loadVaultFiles();
     } catch (e) { toast(e.message, 'err'); }
   }
+
+  $('#vaultMoveBtn').addEventListener('click', async () => {
+    const path = $('#vaultLocationInput').value.trim();
+    if (!path) { toast('Enter a full folder path', 'err'); return; }
+    try {
+      const d = await api.post('/api/vault/location', { path });
+      $('#vaultLocation').textContent = d.location;
+      $('#vaultLocationInput').value = '';
+      toast('Vault store moved', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+  });
+
+  $('#vaultImportBtn').addEventListener('click', async () => {
+    const path = prompt('Drive file to MOVE into the Vault (relative path, e.g. Shared/secret.pdf):');
+    if (!path) return;
+    const del = confirm('Delete the original plaintext file after encrypting it into the Vault?\n\nOK = move (delete original)   ·   Cancel = copy (keep original)');
+    try {
+      await api.post('/api/vault/import', { path: path.trim(), move: del });
+      toast(del ? 'Moved into Vault' : 'Copied into Vault', 'ok');
+      loadVaultFiles();
+      if (del && state.view === 'files') loadDir(state.path);
+    } catch (e) { toast(e.message, 'err'); }
+  });
 
   $('#vaultUnlockBtn').addEventListener('click', async () => {
     const passphrase = $('#vaultPassphrase').value;
@@ -902,15 +975,24 @@ function loadSyncView() {
       row.className = 'vault-entry';
       row.innerHTML = `${icon('shield')}<span class="name">${esc(entry.name)}</span><span class="mono small muted">${fmtSize(entry.encryptedBytes)}</span>
         <a class="tbtn" href="${apiUrl('/api/vault/download?name=' + encodeURIComponent(entry.name))}" download="${esc(entry.name)}">${icon('download')}Decrypt & download</a>
+        <button class="tbtn export">${icon('folderShared')}Move to Drive</button>
         <button class="tbtn danger">${icon('del')}</button>`;
-      row.querySelector('button').addEventListener('click', async () => {
+      row.querySelector('.export').addEventListener('click', async () => {
+        const dest = prompt('Destination Drive folder for the decrypted file:', 'Shared') || 'Shared';
+        const remove = confirm('Remove the encrypted copy from the Vault after exporting?\n\nOK = move out   ·   Cancel = keep in Vault too');
+        try {
+          await api.post('/api/vault/export', { name: entry.name, dest: dest.trim(), move: remove });
+          toast('Exported to Drive', 'ok');
+          loadVaultFiles();
+        } catch (e) { toast(e.message, 'err'); }
+      });
+      row.querySelector('.danger').addEventListener('click', async () => {
         await api.del('/api/vault/' + encodeURIComponent(entry.name));
         loadVaultFiles();
       });
       box.appendChild(row);
     }
   }
-}
 
 $('#syncPickBtn').addEventListener('click', async () => {
   try {
@@ -1218,20 +1300,45 @@ async function refreshDeviceList() {
 
 /* ============================ PWA install (Android prompt / iOS hint) ============================ */
 let deferredInstall = null;
+const installButtons = ['#installPwaBtn', '#installPwaBtn2'];
+function showInstallButtons(show) {
+  installButtons.forEach(sel => { const b = $(sel); if (b) b.hidden = !show; });
+}
+async function runInstall() {
+  const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  if (!deferredInstall) {
+    if (isIos) { toast('On iPhone/iPad: tap Share → Add to Home Screen', 'ok'); }
+    else { toast('Use your browser menu → Install app / Add to Home screen', 'ok'); }
+    return;
+  }
+  deferredInstall.prompt();
+  const { outcome } = await deferredInstall.userChoice;
+  if (outcome === 'accepted') { toast('App installed', 'ok'); showInstallButtons(false); }
+  deferredInstall = null;
+}
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
   deferredInstall = e;
-  $('#installPwaBtn').hidden = false;
+  showInstallButtons(true);
+  const s = $('#getappState'); if (s) s.textContent = 'Ready to install on this device.';
 });
-$('#installPwaBtn').addEventListener('click', async () => {
-  if (!deferredInstall) return;
-  deferredInstall.prompt();
-  const { outcome } = await deferredInstall.userChoice;
-  if (outcome === 'accepted') { toast('App installed', 'ok'); $('#installPwaBtn').hidden = true; }
-  deferredInstall = null;
-});
-if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !window.navigator.standalone)
-  $('#iosInstallHint').hidden = false;
+window.addEventListener('appinstalled', () => { showInstallButtons(false); const s = $('#getappState'); if (s) s.textContent = 'Installed ✓'; });
+installButtons.forEach(sel => { const b = $(sel); if (b) b.addEventListener('click', runInstall); });
+if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !window.navigator.standalone) {
+  if ($('#iosInstallHint')) $('#iosInstallHint').hidden = false;
+  const s = $('#getappState'); if (s) s.textContent = 'On iPhone/iPad: tap Share → Add to Home Screen.';
+}
+
+function loadGetApp() {
+  const box = $('#getappQr');
+  if (box && !box.dataset.done && window.QRCode) {
+    try {
+      const url = (API_ORIGIN || location.origin) + '/';
+      new QRCode(box, { text: url, width: 168, height: 168, colorDark: '#0b0c10', colorLight: '#ffffff' });
+      box.dataset.done = '1';
+    } catch { }
+  }
+}
 
 /* ============================ host logs panel (minimizeable) ============================ */
 let logsTimer = null, logsLastId = 0, logsOpen = false;
