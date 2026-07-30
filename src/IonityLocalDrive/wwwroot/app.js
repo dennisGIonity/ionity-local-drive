@@ -417,6 +417,8 @@ $('#btnViewMode').addEventListener('click', () => {
 
 $('#btnUpload').addEventListener('click', () => $('#filePicker').click());
 $('#filePicker').addEventListener('change', e => { uploadFiles([...e.target.files], state.path); e.target.value = ''; });
+$('#btnUploadFolder').addEventListener('click', () => $('#folderPicker').click());
+$('#folderPicker').addEventListener('change', e => { uploadFiles([...e.target.files], state.path); e.target.value = ''; });
 
 $('#btnNewFolder').addEventListener('click', async () => {
   const name = await modal({ title: 'New folder name', value: 'New folder' });
@@ -481,34 +483,132 @@ $('#btnDownload').addEventListener('click', () => {
   for (const p of selPaths()) {
     const entry = state.entries.find(e => e.path === p);
     const url = apiUrl(entry?.isDir ? '/api/fs/zip?path=' : '/api/fs/download?path=');
-    const a = document.createElement('a');
-    a.href = url + encodeURIComponent(p);
-    a.download = '';
-    document.body.appendChild(a); a.click(); a.remove();
+    downloadWithSpeed(url + encodeURIComponent(p), entry?.isDir ? p.split('/').pop() + '.zip' : p.split('/').pop(), entry?.isDir ? 0 : entry?.size || 0);
   }
 });
 
-/* ============================ upload (with progress) ============================ */
+/* Streamed download with a live speed popup; falls back to plain link on failure */
+async function downloadWithSpeed(url, name, expectedBytes) {
+  const t = document.createElement('div');
+  t.className = 'toast transfer';
+  t.innerHTML = `<div class="transfer-title">Downloading ${esc(name)}${expectedBytes ? ' · ' + fmtSize(expectedBytes) : ''}</div>
+    <progress max="100" value="0"></progress>
+    <div class="transfer-stats"><span class="speed">—</span><span class="pct">0%</span></div>`;
+  $('#toasts').appendChild(t);
+  const started = Date.now();
+  try {
+    const resp = await netFetch(url);
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const total = +resp.headers.get('Content-Length') || expectedBytes || 0;
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let received = 0, lastReceived = 0, lastTime = started, speed = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.length;
+      const now = Date.now();
+      if (now - lastTime >= 400) {
+        speed = (received - lastReceived) / ((now - lastTime) / 1000);
+        lastReceived = received; lastTime = now;
+        t.querySelector('.speed').textContent = fmtSpeed(speed);
+        if (total) {
+          t.querySelector('progress').value = received / total * 100;
+          t.querySelector('.pct').textContent = Math.round(received / total * 100) + '%';
+        } else t.querySelector('.pct').textContent = fmtSize(received);
+      }
+    }
+    const blob = new Blob(chunks);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    const secs = Math.max(0.1, (Date.now() - started) / 1000);
+    toast(`Downloaded ${esc(name)} — ${fmtSize(received)} @ ${fmtSpeed(received / secs)}`, 'ok');
+  } catch {
+    // huge files or stream failure: hand off to the browser's own downloader
+    const a = document.createElement('a');
+    a.href = url; a.download = '';
+    document.body.appendChild(a); a.click(); a.remove();
+  } finally { t.remove(); }
+}
+
+/* ============================ upload (folders, multi, live speed) ============================ */
+const fmtSpeed = bps => bps >= 1048576 ? (bps / 1048576).toFixed(1) + ' MB/s' : (bps / 1024).toFixed(0) + ' KB/s';
+
 function uploadFiles(files, dirPath) {
   if (!files.length) return;
   const fd = new FormData();
-  for (const f of files) fd.append('files', f, f.name);
+  let totalBytes = 0;
+  for (const f of files) {
+    // relativePath preserves folder structure (webkitdirectory / drag & drop folders)
+    fd.append('files', f, f.relativePath || f.webkitRelativePath || f.name);
+    totalBytes += f.size;
+  }
   const xhr = new XMLHttpRequest();
   xhr.withCredentials = true;
   xhr.open('POST', apiUrl('/api/fs/upload?path=' + encodeURIComponent(dirPath)));
   if (DEVICE_TOKEN) xhr.setRequestHeader('Authorization', 'Bearer ' + DEVICE_TOKEN);
   const t = document.createElement('div');
-  t.className = 'toast';
-  t.innerHTML = `Uploading ${files.length} file(s)… <progress max="100" value="0"></progress>`;
+  t.className = 'toast transfer';
+  t.innerHTML = `<div class="transfer-title">Uploading ${files.length} file(s) · ${fmtSize(totalBytes)}</div>
+    <progress max="100" value="0"></progress>
+    <div class="transfer-stats"><span class="speed">—</span><span class="pct">0%</span></div>`;
   $('#toasts').appendChild(t);
-  xhr.upload.onprogress = ev => { if (ev.lengthComputable) t.querySelector('progress').value = ev.loaded / ev.total * 100; };
+  const started = Date.now();
+  let lastLoaded = 0, lastTime = started, speed = 0;
+  xhr.upload.onprogress = ev => {
+    if (!ev.lengthComputable) return;
+    const now = Date.now();
+    if (now - lastTime >= 400) {
+      speed = (ev.loaded - lastLoaded) / ((now - lastTime) / 1000);
+      lastLoaded = ev.loaded; lastTime = now;
+    }
+    t.querySelector('progress').value = ev.loaded / ev.total * 100;
+    t.querySelector('.pct').textContent = Math.round(ev.loaded / ev.total * 100) + '%';
+    t.querySelector('.speed').textContent = fmtSpeed(speed || ev.loaded / ((now - started) / 1000));
+  };
   xhr.onload = () => {
     t.remove();
-    if (xhr.status === 200) { toast('Upload complete', 'ok'); if (state.view === 'files') loadDir(state.path); if (state.view === 'paste') loadPaste(); }
+    if (xhr.status === 200) {
+      const secs = Math.max(0.1, (Date.now() - started) / 1000);
+      toast(`Upload complete — ${fmtSize(totalBytes)} @ ${fmtSpeed(totalBytes / secs)}`, 'ok');
+      if (state.view === 'files') loadDir(state.path);
+      if (state.view === 'paste') loadPaste();
+    }
     else toast('Upload failed: ' + xhr.statusText, 'err');
   };
   xhr.onerror = () => { t.remove(); toast('Upload failed', 'err'); };
   xhr.send(fd);
+}
+
+/* Recursively expand dropped folders via the FileSystem entries API */
+async function filesFromDataTransfer(dt) {
+  const entries = [...dt.items]
+    .filter(i => i.kind === 'file')
+    .map(i => i.webkitGetAsEntry?.())
+    .filter(Boolean);
+  if (!entries.length || !entries.some(e => e.isDirectory)) return [...dt.files];
+
+  const out = [];
+  async function walk(entry, prefix) {
+    if (entry.isFile) {
+      const file = await new Promise((res, rej) => entry.file(res, rej));
+      file.relativePath = prefix + file.name;
+      out.push(file);
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      for (;;) {
+        const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+        if (!batch.length) break;
+        for (const child of batch) await walk(child, prefix + entry.name + '/');
+      }
+    }
+  }
+  for (const entry of entries) await walk(entry, '');
+  return out;
 }
 
 /* drag & drop anywhere */
@@ -516,9 +616,9 @@ let dragDepth = 0;
 document.addEventListener('dragenter', e => { e.preventDefault(); if (++dragDepth === 1) $('#dropHint').classList.add('show'); });
 document.addEventListener('dragleave', e => { e.preventDefault(); if (--dragDepth === 0) $('#dropHint').classList.remove('show'); });
 document.addEventListener('dragover', e => e.preventDefault());
-document.addEventListener('drop', e => {
+document.addEventListener('drop', async e => {
   e.preventDefault(); dragDepth = 0; $('#dropHint').classList.remove('show');
-  const files = [...e.dataTransfer.files];
+  const files = await filesFromDataTransfer(e.dataTransfer);
   if (!files.length) return;
   if (state.view === 'paste') sendPasteFiles(files);
   else uploadFiles(files, state.path);

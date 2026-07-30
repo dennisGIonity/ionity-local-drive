@@ -345,6 +345,12 @@ kbd { background: var(--surface-2); border: 1px solid var(--line); border-radius
 .log-row { padding: 1px 0; color: var(--muted); word-break: break-word; }
 .log-row.warn { color: var(--orange); }
 .log-row.err { color: #ff6b6b; }
+
+/* Transfer toast (upload/download with live speed) */
+.toast.transfer { min-width: 280px; }
+.toast.transfer progress { width: 100%; margin: 6px 0 2px; accent-color: var(--cyan); }
+.transfer-title { font-weight: 600; }
+.transfer-stats { display: flex; justify-content: space-between; font: 12px 'JetBrains Mono', monospace; color: var(--cyan); }
 .login-error { min-height: 1.5em; color: var(--bad); }
 
 /* ---------- mobile ---------- */

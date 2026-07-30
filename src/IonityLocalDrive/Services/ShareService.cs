@@ -84,8 +84,18 @@ public sealed class ShareService
 
     public async Task<string> SaveUploadAsync(string? dirRelative, string fileName, Stream content, CancellationToken ct, bool overwrite = false)
     {
-        fileName = SanitizeName(fileName);
+        // Folder uploads send relative paths ("Photos/2024/img.jpg") — sanitize each segment.
+        var segments = fileName.Replace('\\', '/')
+            .Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(s => s != "." && s != "..")
+            .Select(SanitizeName)
+            .Where(s => s.Length > 0)
+            .ToArray();
+        if (segments.Length == 0) throw new ArgumentException("Empty file name.");
+        fileName = segments[^1];
         var dir = Resolve(dirRelative);
+        if (segments.Length > 1)
+            dir = Path.Combine([dir, .. segments[..^1]]);
         Directory.CreateDirectory(dir);
         var desired = Path.Combine(dir, fileName);
         var target = overwrite ? desired : UniquePath(desired);

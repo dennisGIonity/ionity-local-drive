@@ -35,6 +35,13 @@ public sealed class LogBufferService : ILoggerProvider
                  .Select(object (e) => new { id = e.Id, t = e.Time, lvl = e.Level, cat = ShortCategory(e.Category), msg = e.Message })
                  .ToList());
 
+    /// <summary>Typed tail for the console dashboard.</summary>
+    public (long LastId, List<(DateTimeOffset Time, string Level, string Category, string Message)> Items) TypedSnapshot(long afterId) =>
+        (Interlocked.Read(ref _nextId),
+         _entries.Where(e => e.Id > afterId)
+                 .Select(e => (e.Time, e.Level, ShortCategory(e.Category), e.Message))
+                 .ToList());
+
     private static string ShortCategory(string category)
     {
         var dot = category.LastIndexOf('.');

@@ -39,7 +39,8 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 });
 
 builder.Logging.ClearProviders();
-builder.Logging.AddSimpleConsole(o => { o.SingleLine = true; o.TimestampFormat = "HH:mm:ss "; });
+if (Console.IsOutputRedirected) // plain logs for services/CI; interactive hosts use the dashboard
+    builder.Logging.AddSimpleConsole(o => { o.SingleLine = true; o.TimestampFormat = "HH:mm:ss "; });
 var logBuffer = new LogBufferService();
 builder.Logging.AddProvider(logBuffer);
 
@@ -72,6 +73,7 @@ builder.Services.AddSingleton<AiService>();
 builder.Services.AddSingleton<SecurityService>();
 builder.Services.AddSingleton<PairingService>();
 builder.Services.AddHostedService<TrayIconService>();
+builder.Services.AddHostedService<ConsoleDashboardService>();
 builder.Services.AddSingleton<VaultService>();
 builder.Services.AddSingleton<UpdateService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<UpdateService>());
@@ -178,23 +180,13 @@ if (deepLink is not null)
     app.Lifetime.ApplicationStarted.Register(() =>
         ProtocolService.OpenInBrowser(ProtocolService.ToLocalUrl(deepLink, httpPort)));
 var pairingSvc = app.Services.GetRequiredService<PairingService>();
-// Live pairing-code line: rewrites itself in place every second so the printed code is never stale.
-_ = Task.Run(async () =>
+// Interactive consoles get the fixed dashboard (report pinned top, logs scrolling,
+// blue pairing line pinned bottom). Redirected consoles get one plain code line.
+if (Console.IsOutputRedirected)
 {
-    var stopping = app.Lifetime.ApplicationStopping;
-    while (!stopping.IsCancellationRequested)
-    {
-        var (code, secondsLeft) = pairingSvc.CurrentCode();
-        try
-        {
-            Console.ForegroundColor = ConsoleColor.Cyan;
-            Console.Write($"\r  PAIRING CODE     : {code[..3]} {code[3..]}   (valid {secondsLeft,2}s — enter on new devices, or scan the QR in Connect & Setup)   ");
-            Console.ResetColor();
-        }
-        catch { /* console redirected */ }
-        try { await Task.Delay(1000, stopping); } catch (OperationCanceledException) { break; }
-    }
-});
+    var (code, _) = pairingSvc.CurrentCode();
+    Console.WriteLine($"  PAIRING CODE     : {code[..3]} {code[3..]}   (cycles every 60 s — live code in the app's Logs panel)");
+}
 var firewallLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Firewall");
 var firewallReady = FirewallService.EnsureWindowsRules(httpPort, httpsPort, firewallLogger);
 if (!firewallReady)
@@ -237,6 +229,7 @@ static List<string> BuildReport(AppConfig cfg, int httpsPort, int httpPort)
     report.Add($"Replica          : {(string.IsNullOrWhiteSpace(cfg.ReplicaRoot) ? "off (set ReplicaRoot in ionity.config.json)" : cfg.ReplicaRoot)}");
     report.Add($"AI endpoint      : {(string.IsNullOrWhiteSpace(cfg.AiEndpoint) ? "offline features only (set AiEndpoint for Ask-AI)" : cfg.AiEndpoint)}");
     report.Add($"Ports            : HTTP {httpPort} · HTTPS {httpsPort} · mDNS UDP 5353");
+    report.Add("Ionity Global    : www.ionity.co.za");
     return report;
 }
 
