@@ -48,6 +48,10 @@ builder.Services.AddSingleton<ShareService>();
 builder.Services.AddSingleton<SearchService>();
 builder.Services.AddSingleton<PasteZoneService>();
 builder.Services.AddSingleton<AiService>();
+builder.Services.AddSingleton<SecurityService>();
+builder.Services.AddSingleton<VaultService>();
+builder.Services.AddSingleton<UpdateService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<UpdateService>());
 builder.Services.AddHostedService<MdnsService>();
 builder.Services.AddHttpClient();
 builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
@@ -55,6 +59,63 @@ builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
 var app = builder.Build();
 
 app.UseResponseCompression();
+app.Use(async (ctx, next) =>
+{
+    var origin = ctx.Request.Headers.Origin.ToString().TrimEnd('/');
+    var allowed = !string.IsNullOrWhiteSpace(origin) &&
+                  cfg.AllowedPwaOrigins.Any(x =>
+                      string.Equals(x.TrimEnd('/'), origin, StringComparison.OrdinalIgnoreCase));
+    if (allowed)
+    {
+        ctx.Response.Headers.AccessControlAllowOrigin = origin;
+        ctx.Response.Headers.AccessControlAllowCredentials = "true";
+        ctx.Response.Headers.AccessControlAllowMethods = "GET,POST,PUT,DELETE,OPTIONS";
+        ctx.Response.Headers.AccessControlAllowHeaders = "Content-Type,Range";
+        ctx.Response.Headers.AccessControlExposeHeaders = "Content-Disposition,Content-Length,Content-Range";
+        ctx.Response.Headers.Vary = "Origin";
+        if (HttpMethods.IsOptions(ctx.Request.Method))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status204NoContent;
+            return;
+        }
+    }
+    await next();
+});
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.Headers.XContentTypeOptions = "nosniff";
+    ctx.Response.Headers.XFrameOptions = "DENY";
+    ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+    ctx.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+    ctx.Response.Headers.ContentSecurityPolicy =
+        "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; " +
+        "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'";
+    if (ctx.Request.IsHttps)
+        ctx.Response.Headers.StrictTransportSecurity = "max-age=31536000";
+    await next();
+});
+app.Use(async (ctx, next) =>
+{
+    var path = ctx.Request.Path;
+    var security = ctx.RequestServices.GetRequiredService<SecurityService>();
+    var publicPath =
+        path.StartsWithSegments("/api/auth") ||
+        path == "/api/system/ca.crt" ||
+        path == "/api/system/bootstrap" ||
+        path == "/api/system/setup/windows" ||
+        path == "/api/system/setup/linux" ||
+        path == "/api/system/app/current" ||
+        path.StartsWithSegments("/api/system/app") ||
+        !path.StartsWithSegments("/api") && !path.StartsWithSegments("/dav");
+    if (publicPath || security.IsAuthenticated(ctx))
+    {
+        await next();
+        return;
+    }
+
+    ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+    await ctx.Response.WriteAsJsonAsync(new { error = "Connection PIN required." });
+});
 
 // Web UI is embedded in the executable (single portable file)
 var embedded = new ManifestEmbeddedFileProvider(typeof(Program).Assembly, "wwwroot");
@@ -64,7 +125,7 @@ app.UseStaticFiles(new StaticFileOptions
     FileProvider = embedded,
     OnPrepareResponse = ctx =>
     {
-        if (ctx.File.Name is "sw.js" or "index.html")
+        if (ctx.File.Name is "sw.js" or "index.html" or "app.js" or "icons.js" or "style.css" or "manifest.webmanifest")
             ctx.Context.Response.Headers.CacheControl = "no-cache";
         else
             ctx.Context.Response.Headers.CacheControl = "public,max-age=86400";
@@ -75,10 +136,16 @@ app.MapFileApi();
 app.MapPasteApi();
 app.MapAiApi();
 app.MapSystemApi();
+app.MapAuthApi();
+app.MapVaultApi();
 app.MapSyncApi();
 app.MapDav();
 
 PrintBanner(cfg, httpsPort, httpPort);
+var firewallLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Firewall");
+var firewallReady = FirewallService.EnsureWindowsRules(httpPort, httpsPort, firewallLogger);
+if (!firewallReady)
+    Console.WriteLine("  IMPORTANT: Run the Windows setup script as Administrator to allow phones through Firewall.");
 
 app.Run();
 
@@ -101,6 +168,7 @@ static int FirstFreePort(params int[] candidates)
 static void PrintBanner(AppConfig cfg, int httpsPort, int httpPort)
 {
     var ips = CertificateService.GetLanIps();
+    var primary = CertificateService.GetPrimaryLanIp();
     string HttpsUrl(string host) => httpsPort == 443 ? $"https://{host}" : $"https://{host}:{httpsPort}";
     string HttpUrl(string host) => httpPort == 80 ? $"http://{host}" : $"http://{host}:{httpPort}";
 
@@ -115,6 +183,8 @@ static void PrintBanner(AppConfig cfg, int httpsPort, int httpPort)
     Console.WriteLine();
     Console.WriteLine($"  Friendly address : {HttpsUrl(cfg.Domain)}   (after hosts setup — see Setup tab)");
     Console.WriteLine($"  mDNS address     : {HttpsUrl(cfg.MdnsName + ".local")}");
+    if (primary != null)
+        Console.WriteLine($"  PHONE SETUP QR   : {HttpUrl(primary.ToString())}/api/system/bootstrap");
     foreach (var ip in ips)
         Console.WriteLine($"  Direct           : {HttpsUrl(ip.ToString())}  |  {HttpUrl(ip.ToString())}");
     Console.WriteLine($"  Storage root     : {cfg.StorageRoot}");

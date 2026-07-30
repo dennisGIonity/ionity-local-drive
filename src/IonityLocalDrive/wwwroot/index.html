@@ -6,17 +6,17 @@
 <meta name="theme-color" content="#07080D">
 <title>Ionity Local Drive</title>
 <meta name="description" content="Ionity Local Drive — your Wi-Fi share drive, PasteZone and AI file hub. By Ionity Global (Pty) Ltd.">
-<link rel="icon" href="/assets/favicon.ico">
-<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
-<link rel="manifest" href="/manifest.webmanifest">
-<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="assets/favicon.ico">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css?v=1.1.0">
 </head>
 <body>
 <div id="app">
 
   <header id="topbar">
     <button id="menuBtn" class="icon-btn" data-ic="menu" title="Menu"></button>
-    <img src="/assets/ionity-logo-transparent.png" alt="Ionity" id="logo">
+    <img src="assets/ionity-logo-transparent.png" alt="Ionity" id="logo">
     <div id="brand"><span>IONITY</span>&nbsp;LOCAL&nbsp;DRIVE</div>
     <div id="searchWrap">
       <input id="searchBox" type="search" placeholder="Search names & content — fuzzy too (try 'invce')" autocomplete="off">
@@ -29,6 +29,7 @@
     <button class="nav-item active" data-view="files" data-path="" data-ic="drive">Drive</button>
     <button class="nav-item" data-view="files" data-path="Shared" data-ic="folderShared">Shared</button>
     <button class="nav-item" data-view="paste" data-ic="paste">PasteZone</button>
+    <button class="nav-item" data-view="vault" data-ic="shield">Encrypted Vault</button>
     <button class="nav-item" data-view="ai" data-ic="ai">AI Tools</button>
     <button class="nav-item" data-view="sync" data-ic="sync">Sync</button>
     <button class="nav-item" data-view="setup" data-ic="setup">Connect &amp; Setup</button>
@@ -55,8 +56,16 @@
         <button class="tbtn" id="btnViewMode" data-ic="grid" title="Toggle grid/list"></button>
       </div>
       <div id="dropHint">Drop files to upload</div>
-      <div id="fileList" tabindex="0"></div>
-      <div id="statusBar"><span id="selInfo"></span><span class="spacer"></span><span id="dirInfo"></span></div>
+      <div id="explorerSplit">
+        <aside id="folderTreePanel">
+          <div class="tree-title"><span data-ic="folder"></span> FOLDERS</div>
+          <div id="folderTree"></div>
+        </aside>
+        <div id="filePane">
+          <div id="fileList" tabindex="0"></div>
+          <div id="statusBar"><span id="selInfo"></span><span class="spacer"></span><span id="dirInfo"></span></div>
+        </div>
+      </div>
       <input type="file" id="filePicker" multiple hidden>
     </section>
 
@@ -73,6 +82,32 @@
       </div>
       <div id="pasteItems"></div>
       <input type="file" id="pastePicker" multiple hidden>
+    </section>
+
+    <!-- ============ ENCRYPTED VAULT VIEW ============ -->
+    <section id="view-vault" class="view" hidden>
+      <h2><span data-ic="shield"></span>Encrypted Vault</h2>
+      <div class="ai-grid">
+        <div class="card wide">
+          <h3><span data-ic="shield"></span>AES-256-GCM encrypted storage</h3>
+          <p class="muted small">Files are encrypted in authenticated 4 MB chunks before touching disk. The passphrase is never stored; the key stays only in memory and automatically locks after 30 minutes.</p>
+          <div id="vaultLocked">
+            <div class="row">
+              <input id="vaultPassphrase" class="secure-input" type="password" autocomplete="current-password" placeholder="Vault passphrase (10+ characters)">
+              <button class="tbtn primary" id="vaultUnlockBtn" data-ic="shield">Unlock / Configure</button>
+            </div>
+          </div>
+          <div id="vaultOpen" hidden>
+            <div class="row">
+              <button class="tbtn primary" id="vaultUploadBtn" data-ic="upload">Encrypt files into Vault</button>
+              <button class="tbtn" id="vaultLockBtn" data-ic="shield">Lock now</button>
+              <span class="muted small">Encrypted files are separate from normal Drive/WebDAV files.</span>
+            </div>
+            <div id="vaultFiles"></div>
+          </div>
+          <input type="file" id="vaultPicker" multiple hidden>
+        </div>
+      </div>
     </section>
 
     <!-- ============ AI VIEW ============ -->
@@ -161,7 +196,7 @@
         <div class="card">
           <h3><span data-ic="shield"></span>Trust the certificate</h3>
           <p class="muted small">Download the Ionity root CA once per device to get the green-lock HTTPS.</p>
-          <a class="tbtn primary" href="/api/system/ca.crt" download data-ic="download">Download ionity-root-ca.crt</a>
+          <a class="tbtn primary" id="caDownload" href="/api/system/ca.crt" download="ionity-root-ca.crt" data-ic="download">Download ionity-root-ca.crt</a>
           <p class="muted small">Windows: double-click → Install → “Trusted Root Certification Authorities”.<br>
              Android: Settings → Security → Install a certificate → CA certificate.<br>
              Linux: copy to /usr/local/share/ca-certificates &amp; run update-ca-certificates.</p>
@@ -170,8 +205,48 @@
           <h3><span data-ic="home"></span>Use the friendly name <span class="mono" id="domainLabel">ionity.local.home</span></h3>
           <p class="muted small">The <b>ionity.local</b> address works automatically (mDNS). For the friendly domain, add one hosts-file line per device — ready-made scripts:</p>
           <div class="row">
-            <a class="tbtn" href="/api/system/setup/windows" download="ionity-setup.ps1" data-ic="download">Windows script (.ps1)</a>
-            <a class="tbtn" href="/api/system/setup/linux" download="ionity-setup.sh" data-ic="download">Linux script (.sh)</a>
+            <a class="tbtn" id="windowsSetupDownload" href="/api/system/setup/windows" download="ionity-setup.ps1" data-ic="download">Windows script (.ps1)</a>
+            <a class="tbtn" id="linuxSetupDownload" href="/api/system/setup/linux" download="ionity-setup.sh" data-ic="download">Linux script (.sh)</a>
+          </div>
+        </div>
+        <div class="card wide">
+          <h3><span data-ic="drive"></span>Actual host storage location</h3>
+          <p class="muted small">This is the real folder on the computer/Raspberry Pi running Ionity Local Drive. Browser downloads go to each device's normal Downloads folder.</p>
+          <div class="row"><code id="storagePath" class="storage-path"></code>
+            <button class="tbtn" id="copyStorageBtn" data-ic="copy">Copy path</button>
+            <button class="tbtn" id="openStorageBtn" data-ic="open">Open on host</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3><span data-ic="shield"></span>Connection PIN</h3>
+          <p id="pinStatus" class="muted small"></p>
+          <div class="row">
+            <button class="tbtn primary" id="setPinBtn" data-ic="shield">Set / Change PIN</button>
+            <button class="tbtn danger" id="removePinBtn" data-ic="del">Remove PIN</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3><span data-ic="sync"></span>Application updates</h3>
+          <p id="updateStatus" class="muted small">Checking…</p>
+          <div class="row">
+            <button class="tbtn" id="checkUpdateBtn" data-ic="refresh">Check</button>
+            <button class="tbtn primary" id="installUpdateBtn" data-ic="download">Update & restart</button>
+          </div>
+          <p class="muted small">Automatic check/install runs every day at 12:00 local time. Private GitHub releases require a read-only <span class="mono">UpdateToken</span> in ionity.config.json.</p>
+        </div>
+        <div class="card">
+          <h3><span data-ic="globe"></span>Network readiness</h3>
+          <p id="networkReadiness" class="small"></p>
+        </div>
+        <div class="card wide">
+          <h3><span data-ic="download"></span>Download the app on another device</h3>
+          <p class="muted small">Downloads are served by this host over your LAN. Cross-platform release downloads require the private-repo UpdateToken; the currently running published app can always serve itself.</p>
+          <div class="row">
+            <a class="tbtn warm" id="oneClickWindowsInstaller" href="/api/system/app/install/windows" download="Install-IonityLocalDrive.ps1" data-ic="download">Windows one-click installer</a>
+            <a class="tbtn primary" href="/api/system/app/current" download data-ic="download">Current host app</a>
+            <a class="tbtn" href="/api/system/app/windows" download data-ic="download">Windows x64</a>
+            <a class="tbtn" href="/api/system/app/linux-x64" download data-ic="download">Linux x64</a>
+            <a class="tbtn" href="/api/system/app/linux-arm64" download data-ic="download">Raspberry Pi 5 ARM64</a>
           </div>
         </div>
       </div>
@@ -181,6 +256,30 @@
 
   <!-- context menu -->
   <div id="ctxMenu" hidden></div>
+
+  <!-- GitHub-hosted PWA connector -->
+  <div id="serverGate" hidden>
+    <div class="login-card">
+      <img src="assets/ionity-logo-transparent.png" alt="Ionity">
+      <h2>Connect to your local drive</h2>
+      <p class="muted">Enter the secure LAN address printed by the host app, for example <span class="mono">https://192.168.124.4</span>.</p>
+      <input id="serverAddress" class="secure-input" type="url" autocomplete="url" placeholder="https://192.168.124.4">
+      <button class="tbtn primary" id="serverConnectBtn" data-ic="link">Connect</button>
+      <p id="serverError" class="login-error"></p>
+    </div>
+  </div>
+
+  <!-- PIN login gate -->
+  <div id="loginGate" hidden>
+    <div class="login-card">
+      <img src="assets/ionity-logo-transparent.png" alt="Ionity">
+      <h2>Secure connection</h2>
+      <p class="muted">Enter the host-selected connection PIN.</p>
+      <input id="loginPin" class="secure-input" type="password" inputmode="numeric" autocomplete="current-password" placeholder="Connection PIN">
+      <button class="tbtn primary" id="loginBtn" data-ic="shield">Unlock Ionity Drive</button>
+      <p id="loginError" class="login-error"></p>
+    </div>
+  </div>
 
   <!-- preview overlay -->
   <div id="preview" hidden>
@@ -209,9 +308,9 @@
   <div id="toasts"></div>
 </div>
 
-<script src="/icons.js"></script>
-<script src="/lib-qrcode.min.js"></script>
-<script src="/lib-marked.min.js"></script>
-<script src="/app.js"></script>
+<script src="icons.js?v=1.1.0"></script>
+<script src="lib-qrcode.min.js"></script>
+<script src="lib-marked.min.js"></script>
+<script src="app.js?v=1.1.0"></script>
 </body>
 </html>

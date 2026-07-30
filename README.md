@@ -27,6 +27,8 @@ installable as a **PWA on Android/iOS** — no cloud, no accounts, no data leavi
 | 🔍 **Smart search** | Names + file contents, fuzzy matching (typo-tolerant), snippets, parallel scanning |
 | 👁 **Opens all doc types** | Images, video, audio, PDF, **DOCX** (mammoth), **XLSX/CSV/ODS** (SheetJS), **Markdown**, HTML/SVG, code & text — all rendered offline in the browser |
 | 🔄 **Sync** | Delta **Folder Sync** (browser ↔ drive, only changed files, both directions) + **WebDAV** at `/dav` so the drive mounts natively in Windows Explorer, GNOME Files, and Android file managers |
+| 🌳 **Folder tree** | Lazy-loaded folder tree beside the file pane, kept in sync with the current folder |
+| 🔐 **Top security** | Optional connection PIN/passphrase (PBKDF2-SHA256, 600k iterations), rate-limited login, HttpOnly sessions, strict security headers, and an authenticated AES-256-GCM Encrypted Vault |
 | 🛡 **Redundant** | Optional replica mirroring to a second disk with a self-healing sweep every 15 min; atomic writes everywhere |
 | ✨ **AI tools** | Duplicate finder (SHA-256), smart auto-tags (finance/screenshots/sensitive/stale/…), storage insights, and optional **Ask-AI chat** through any Ollama / OpenAI-compatible endpoint |
 | 🔒 **HTTPS everywhere** | Generates its own root CA + server certificate (SANs cover the friendly domain, mDNS name, hostname and all LAN IPs); download & trust the CA once per device |
@@ -46,8 +48,25 @@ IonityLocalDrive-win-x64.exe        ← double-click. That's it.
 ./ionity-local-drive-linux-x64.sh --extract d # just unpack
 ```
 
+### Raspberry Pi 5 (64-bit Raspberry Pi OS / Ubuntu)
+```bash
+chmod +x ionity-local-drive-linux-arm64.sh
+./ionity-local-drive-linux-arm64.sh
+```
+
 Then open the address printed in the console from any device on the same Wi-Fi.
 Everything lives next to the executable in `IonityDrive/` — fully portable.
+
+### GitHub-hosted PWA
+
+Every push to `main` deploys `wwwroot` to GitHub Pages. Open the Pages app, enter the
+host's secure LAN address (for example `https://192.168.124.4`), and install it from
+the browser menu. Install the Ionity CA from the host's HTTP bootstrap page first.
+The hosted PWA connects directly to the local server; files never pass through GitHub.
+
+Allow **TCP 80 and 443** plus **UDP 5353** on the host's local/private network. The
+installer configures these rules. If the preferred ports are occupied, the console
+and Connect & Setup page show the selected fallback ports.
 
 ### The friendly domain
 
@@ -81,6 +100,7 @@ build/build.sh          # Linux/macOS
 
 Artifacts land in `dist/`: the portable `IonityLocalDrive-win-x64.exe` and the
 self-extracting `ionity-local-drive-linux-x64.sh`.
+Raspberry Pi 5 uses `ionity-local-drive-linux-arm64.sh`.
 
 ## Architecture
 

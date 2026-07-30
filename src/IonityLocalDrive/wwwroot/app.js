@@ -3,13 +3,23 @@
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
+const isRemotePwa = location.hostname.endsWith('github.io');
+let API_ORIGIN = isRemotePwa
+  ? (new URLSearchParams(location.search).get('server') || localStorage.getItem('ionityServer') || '')
+  : '';
+API_ORIGIN = API_ORIGIN.replace(/\/+$/, '');
+const apiUrl = path => API_ORIGIN && (path.startsWith('/api/') || path.startsWith('/dav'))
+  ? API_ORIGIN + path
+  : path;
+const netFetch = (url, options = {}) =>
+  fetch(apiUrl(url), { credentials: 'include', ...options });
 const api = {
-  async get(url) { const r = await fetch(url); if (!r.ok) throw await err(r); return r.json(); },
+  async get(url) { const r = await netFetch(url); if (!r.ok) throw await err(r); return r.json(); },
   async post(url, body) {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const r = await netFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw await err(r); return r.json().catch(() => ({}));
   },
-  async del(url) { const r = await fetch(url, { method: 'DELETE' }); if (!r.ok) throw await err(r); }
+  async del(url) { const r = await netFetch(url, { method: 'DELETE' }); if (!r.ok) throw await err(r); }
 };
 async function err(r) { try { const j = await r.json(); return new Error(j.error || r.statusText); } catch { return new Error(r.statusText); } }
 
@@ -22,7 +32,8 @@ const state = {
   gridMode: localStorage.getItem('gridMode') !== '0',
   searchMode: false,
   sysInfo: null,
-  syncDir: null // FileSystemDirectoryHandle
+  syncDir: null, // FileSystemDirectoryHandle
+  auth: null
 };
 
 const fmtSize = n => n < 0 ? '' : n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB' : n < 1073741824 ? (n/1048576).toFixed(1) + ' MB' : (n/1073741824).toFixed(2) + ' GB';
@@ -79,6 +90,7 @@ function switchView(name) {
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name && (name !== 'files' || (b.dataset.path ?? '') === '' || state.path.startsWith(b.dataset.path))));
   $('#sidebar').classList.remove('open');
   if (name === 'paste') loadPaste();
+  if (name === 'vault') loadVault();
   if (name === 'ai') refreshAiStatus();
   if (name === 'setup') loadSetup();
   if (name === 'sync') loadSyncView();
@@ -100,8 +112,71 @@ async function loadDir(path) {
     state.selected.clear();
     renderCrumbs();
     renderEntries();
+    renderFolderTree();
     history.replaceState(null, '', '#' + encodeURIComponent(path));
   } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ============================ adjacent folder tree ============================ */
+let treeRenderId = 0;
+async function renderFolderTree() {
+  const renderId = ++treeRenderId;
+  const tree = $('#folderTree');
+  tree.innerHTML = '';
+  const root = createTreeNode({ name: 'Drive', path: '' });
+  tree.appendChild(root);
+  await expandTreeNode(root, true);
+  if (renderId !== treeRenderId) return;
+
+  let parent = root;
+  let accumulated = '';
+  for (const part of state.path.split('/').filter(Boolean)) {
+    accumulated = accumulated ? accumulated + '/' + part : part;
+    const child = [...parent.querySelector(':scope > .tree-children').children]
+      .find(x => x.dataset.path === accumulated);
+    if (!child) break;
+    parent = child;
+    await expandTreeNode(parent, true);
+    if (renderId !== treeRenderId) return;
+  }
+  tree.querySelectorAll('.tree-row').forEach(row =>
+    row.classList.toggle('active', row.parentElement.dataset.path === state.path));
+}
+
+function createTreeNode(folder) {
+  const node = document.createElement('div');
+  node.className = 'tree-node';
+  node.dataset.path = folder.path;
+  node.innerHTML = `<div class="tree-row"><button class="tree-expander" title="Expand">›</button>${icon(folder.path === 'Shared' ? 'folderShared' : 'folder')}<span class="tree-name">${esc(folder.name)}</span></div><div class="tree-children" hidden></div>`;
+  const row = node.querySelector('.tree-row');
+  const expander = node.querySelector('.tree-expander');
+  row.addEventListener('click', ev => {
+    if (ev.target.closest('.tree-expander')) return;
+    loadDir(folder.path);
+  });
+  expander.addEventListener('click', () => expandTreeNode(node));
+  return node;
+}
+
+async function expandTreeNode(node, forceOpen = false) {
+  const children = node.querySelector(':scope > .tree-children');
+  const expander = node.querySelector(':scope > .tree-row > .tree-expander');
+  if (!children.hidden && !forceOpen) {
+    children.hidden = true;
+    expander.textContent = '›';
+    return;
+  }
+  if (!node.dataset.loaded) {
+    try {
+      const data = await api.get('/api/fs/list?path=' + encodeURIComponent(node.dataset.path));
+      for (const folder of data.entries.filter(x => x.isDir))
+        children.appendChild(createTreeNode(folder));
+      node.dataset.loaded = '1';
+      if (!children.children.length) expander.style.visibility = 'hidden';
+    } catch { return; }
+  }
+  children.hidden = false;
+  expander.textContent = '⌄';
 }
 
 function renderCrumbs() {
@@ -126,7 +201,7 @@ function renderEntries() {
       (state.clipboard?.cut && state.clipboard.paths.includes(e.path) ? ' cut' : '');
     div.dataset.path = e.path;
     const ic = e.kind === 'image' && !e.isDir
-      ? `<img class="thumb" loading="lazy" src="/api/fs/download?inline=true&path=${encodeURIComponent(e.path)}" alt="">`
+      ? `<img class="thumb" loading="lazy" src="${apiUrl('/api/fs/download?inline=true&path=' + encodeURIComponent(e.path))}" alt="">`
       : icon(e.isDir ? (e.path === 'Shared' ? 'folderShared' : 'folder') : e.kind);
     div.innerHTML = `${ic}<span class="name">${esc(e.name)}</span>` +
       (e.snippet ? `<span class="snippet">…${esc(e.snippet)}…</span>` : '') +
@@ -187,11 +262,11 @@ function loadLib(src) {
 const extOf = name => name.slice(name.lastIndexOf('.')).toLowerCase();
 
 async function showPreview(e) {
-  const url = '/api/fs/download?inline=true&path=' + encodeURIComponent(e.path);
+  const url = apiUrl('/api/fs/download?inline=true&path=' + encodeURIComponent(e.path));
   const body = $('#previewBody');
   body.innerHTML = '';
   $('#previewName').textContent = e.name;
-  $('#previewDl').href = '/api/fs/download?path=' + encodeURIComponent(e.path);
+  $('#previewDl').href = apiUrl('/api/fs/download?path=' + encodeURIComponent(e.path));
   $('#preview').hidden = false;
   const ext = extOf(e.name);
 
@@ -213,14 +288,14 @@ async function showPreview(e) {
 
 async function previewText(path, body) {
   body.innerHTML = '<pre>Loading…</pre>';
-  const r = await fetch('/api/fs/text?path=' + encodeURIComponent(path));
+  const r = await netFetch('/api/fs/text?path=' + encodeURIComponent(path));
   if (!r.ok) throw new Error('cannot read file');
   body.querySelector('pre').textContent = await r.text();
 }
 
 async function previewMarkdown(path, body) {
   body.innerHTML = '<pre>Loading…</pre>';
-  const r = await fetch('/api/fs/text?path=' + encodeURIComponent(path));
+  const r = await netFetch('/api/fs/text?path=' + encodeURIComponent(path));
   if (!r.ok) throw new Error('cannot read file');
   const md = await r.text();
   const div = document.createElement('div');
@@ -232,7 +307,7 @@ async function previewMarkdown(path, body) {
 async function previewDocx(url, body) {
   body.innerHTML = '<pre>Rendering document…</pre>';
   await loadLib('/lib-mammoth.min.js');
-  const buf = await (await fetch(url)).arrayBuffer();
+  const buf = await (await netFetch(url)).arrayBuffer();
   const result = await mammoth.convertToHtml({ arrayBuffer: buf });
   const div = document.createElement('div');
   div.className = 'docview';
@@ -243,7 +318,7 @@ async function previewDocx(url, body) {
 async function previewSheet(url, body, ext) {
   body.innerHTML = '<pre>Rendering spreadsheet…</pre>';
   await loadLib('/lib-xlsx.min.js');
-  const buf = await (await fetch(url)).arrayBuffer();
+  const buf = await (await netFetch(url)).arrayBuffer();
   const wb = XLSX.read(buf, { type: 'array' });
   const wrap = document.createElement('div');
   wrap.className = 'sheetview';
@@ -345,7 +420,7 @@ $('#btnDownload').addEventListener('click', () => {
   if (!state.selected.size) return toast('Select something first');
   for (const p of selPaths()) {
     const entry = state.entries.find(e => e.path === p);
-    const url = entry?.isDir ? '/api/fs/zip?path=' : '/api/fs/download?path=';
+    const url = apiUrl(entry?.isDir ? '/api/fs/zip?path=' : '/api/fs/download?path=');
     const a = document.createElement('a');
     a.href = url + encodeURIComponent(p);
     a.download = '';
@@ -359,7 +434,8 @@ function uploadFiles(files, dirPath) {
   const fd = new FormData();
   for (const f of files) fd.append('files', f, f.name);
   const xhr = new XMLHttpRequest();
-  xhr.open('POST', '/api/fs/upload?path=' + encodeURIComponent(dirPath));
+  xhr.withCredentials = true;
+  xhr.open('POST', apiUrl('/api/fs/upload?path=' + encodeURIComponent(dirPath)));
   const t = document.createElement('div');
   t.className = 'toast';
   t.innerHTML = `Uploading ${files.length} file(s)… <progress max="100" value="0"></progress>`;
@@ -421,7 +497,7 @@ function ctxAction(act, e) {
     case 'rename': doRename(); break;
     case 'delete': doDelete(); break;
     case 'copyLink': {
-      const url = location.origin + '/api/fs/download?path=' + encodeURIComponent(e.path);
+      const url = (API_ORIGIN || location.origin) + '/api/fs/download?path=' + encodeURIComponent(e.path);
       navigator.clipboard.writeText(url).then(() => toast('Link copied', 'ok'), () => toast(url));
       break;
     }
@@ -494,11 +570,11 @@ function renderPaste(items) {
     const ic = it.type === 'text' ? icon('note') : icon(it.fileName ? kindOfName(it.fileName) : 'file');
     const body = it.type === 'text'
       ? `<pre class="ptext">${esc(it.text || '')}</pre>`
-      : `<div><a href="/api/fs/download?path=${encodeURIComponent(it.filePath)}" download>${esc(it.fileName || 'file')}</a> <span class="muted small">(${fmtSize(it.size)})</span></div>`;
+      : `<div><a href="${apiUrl('/api/fs/download?path=' + encodeURIComponent(it.filePath))}" download>${esc(it.fileName || 'file')}</a> <span class="muted small">(${fmtSize(it.size)})</span></div>`;
     div.innerHTML = `<span class="picon">${ic}</span>
       <div class="pbody">${body}<div class="pmeta">from ${esc(it.device)} · ${fmtDate(it.at)}</div></div>
       <div class="pacts">
-        ${it.type === 'text' ? `<button class="tbtn" data-a="copy" title="Copy text">${icon('copy')}</button>` : `<a class="tbtn" title="Download" href="/api/fs/download?path=${encodeURIComponent(it.filePath)}" download>${icon('download')}</a>`}
+        ${it.type === 'text' ? `<button class="tbtn" data-a="copy" title="Copy text">${icon('copy')}</button>` : `<a class="tbtn" title="Download" href="${apiUrl('/api/fs/download?path=' + encodeURIComponent(it.filePath))}" download>${icon('download')}</a>`}
         <button class="tbtn danger" data-a="del" title="Remove">${icon('del')}</button>
       </div>`;
     div.querySelector('[data-a="copy"]')?.addEventListener('click', () =>
@@ -523,7 +599,7 @@ function sendPasteFiles(files) {
   if (!files.length) return;
   const fd = new FormData();
   for (const f of files) fd.append('files', f, f.name || 'pasted-' + Date.now());
-  fetch('/api/paste/file', { method: 'POST', body: fd })
+  netFetch('/api/paste/file', { method: 'POST', body: fd })
     .then(r => r.ok ? toast('Shared to PasteZone', 'ok') : toast('Failed', 'err'))
     .catch(() => toast('Failed', 'err'));
 }
@@ -598,13 +674,73 @@ async function askAi() {
 function loadSyncView() {
   const info = state.sysInfo;
   const host = location.host;
-  $('#davUrl').textContent = location.origin + '/dav';
+  $('#davUrl').textContent = (API_ORIGIN || location.origin) + '/dav';
   $('#davWin').textContent = `\\\\${location.hostname}@SSL${location.port && location.port !== '443' ? '@' + location.port : ''}\\dav  or  ${location.origin}/dav`;
   $('#davLinux').textContent = `davs://${host}/dav`;
   if (info?.replica) $('#replicaInfo').innerHTML = `Replica mirroring is <b style="color:var(--good)">active</b> → <span class="mono">${esc(info.replica)}</span>. Every change copies to the second disk; a self-heal pass runs every 15 min.`;
   if (!('showDirectoryPicker' in window)) {
     $('#syncPickBtn').disabled = true;
     $('#syncFolderName').textContent = 'Folder sync needs Chrome/Edge (File System Access API). WebDAV mounting works everywhere.';
+  }
+
+  /* ============================ encrypted vault ============================ */
+  async function loadVault() {
+    try {
+      const status = await api.get('/api/vault/status');
+      $('#vaultLocked').hidden = status.unlocked;
+      $('#vaultOpen').hidden = !status.unlocked;
+      $('#vaultUnlockBtn').textContent = status.configured ? 'Unlock Vault' : 'Configure Vault';
+      applyIcons($('#view-vault'));
+      if (status.unlocked) await loadVaultFiles();
+    } catch (e) { toast(e.message, 'err'); }
+  }
+
+  $('#vaultUnlockBtn').addEventListener('click', async () => {
+    const passphrase = $('#vaultPassphrase').value;
+    if (!passphrase) return;
+    try {
+      const status = await api.get('/api/vault/status');
+      await api.post(status.configured ? '/api/vault/unlock' : '/api/vault/configure', { passphrase });
+      $('#vaultPassphrase').value = '';
+      toast('Vault unlocked', 'ok');
+      loadVault();
+    } catch (e) { toast(e.message, 'err'); }
+  });
+  $('#vaultLockBtn').addEventListener('click', async () => {
+    await api.post('/api/vault/lock', {});
+    loadVault();
+  });
+  $('#vaultUploadBtn').addEventListener('click', () => $('#vaultPicker').click());
+  $('#vaultPicker').addEventListener('change', async e => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    if (!files.length) return;
+    const fd = new FormData();
+    files.forEach(file => fd.append('files', file, file.name));
+    try {
+      const response = await netFetch('/api/vault/upload', { method: 'POST', body: fd });
+      if (!response.ok) throw await err(response);
+      toast('Encrypted into Vault', 'ok');
+      loadVaultFiles();
+    } catch (e2) { toast(e2.message, 'err'); }
+  });
+
+  async function loadVaultFiles() {
+    const data = await api.get('/api/vault/list');
+    const box = $('#vaultFiles');
+    box.innerHTML = data.entries.length ? '' : '<p class="muted">Vault is empty.</p>';
+    for (const entry of data.entries) {
+      const row = document.createElement('div');
+      row.className = 'vault-entry';
+      row.innerHTML = `${icon('shield')}<span class="name">${esc(entry.name)}</span><span class="mono small muted">${fmtSize(entry.encryptedBytes)}</span>
+        <a class="tbtn" href="${apiUrl('/api/vault/download?name=' + encodeURIComponent(entry.name))}" download="${esc(entry.name)}">${icon('download')}Decrypt & download</a>
+        <button class="tbtn danger">${icon('del')}</button>`;
+      row.querySelector('button').addEventListener('click', async () => {
+        await api.del('/api/vault/' + encodeURIComponent(entry.name));
+        loadVaultFiles();
+      });
+      box.appendChild(row);
+    }
   }
 }
 
@@ -663,7 +799,7 @@ $('#syncRunBtn').addEventListener('click', async () => {
         const dir = p.includes('/') ? remoteBase + '/' + p.slice(0, p.lastIndexOf('/')) : remoteBase;
         const fd = new FormData();
         fd.append('files', loc.file, p.split('/').pop());
-        const r = await fetch('/api/fs/upload?overwrite=true&path=' + encodeURIComponent(dir), { method: 'POST', body: fd });
+        const r = await netFetch('/api/fs/upload?overwrite=true&path=' + encodeURIComponent(dir), { method: 'POST', body: fd });
         if (r.ok) { nUp++; line('up', '⇡ ' + p); } else line('same', '! failed ' + p);
       }
     }
@@ -676,7 +812,7 @@ $('#syncRunBtn').addEventListener('click', async () => {
         const dirRel = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
         const dirHandle = await ensureLocalDir(state.syncDir, dirRel);
         const fh = await dirHandle.getFileHandle(p.split('/').pop(), { create: true });
-        const resp = await fetch('/api/fs/download?path=' + encodeURIComponent(remoteBase + '/' + p));
+        const resp = await netFetch('/api/fs/download?path=' + encodeURIComponent(remoteBase + '/' + p));
         if (!resp.ok) { line('same', '! failed ' + p); continue; }
         const w = await fh.createWritable();
         await resp.body.pipeTo(w);
@@ -701,17 +837,148 @@ async function loadSetup() {
   state.sysInfo = info;
   $('#domainLabel').textContent = info.domain;
   const httpsUrl = h => info.httpsPort === 443 ? `https://${h}` : `https://${h}:${info.httpsPort}`;
+  const httpUrl = h => info.httpPort === 80 ? `http://${h}` : `http://${h}:${info.httpPort}`;
   const addrs = [httpsUrl(info.domain) + '  (friendly — needs hosts entry)', httpsUrl(info.mdns) + '  (automatic on most devices)']
-    .concat(info.ips.map(ip => httpsUrl(ip) + '  (direct)'));
-  $('#addrList').innerHTML = addrs.map(a => `<div>${esc(a)}</div>`).join('');
+    .concat(info.ips.map(ip => httpsUrl(ip) + (ip === info.primaryIp ? '  (LAN / recommended)' : '  (direct)')));
+  $('#addrList').innerHTML = addrs.map(a => {
+    const url = a.split('  ')[0];
+    return `<div><a href="${esc(url)}" target="_blank" style="color:var(--cyan)">${esc(a)}</a></div>`;
+  }).join('');
   const qEl = $('#qrcode');
   qEl.innerHTML = '';
-  if (window.QRCode) new QRCode(qEl, { text: httpsUrl(info.ips[0] || location.hostname), width: 170, height: 170 });
+  const primary = info.primaryIp || info.ips[0] || location.hostname;
+  const bootstrap = httpUrl(primary) + '/api/system/bootstrap';
+  if (window.QRCode) new QRCode(qEl, { text: bootstrap, width: 170, height: 170 });
+  qEl.title = bootstrap;
+  $$('#view-setup a[href^="/api/"]').forEach(a => a.href = apiUrl(a.getAttribute('href')));
+  $('#caDownload').href = isRemotePwa ? apiUrl('/api/system/ca.crt') : httpUrl(primary) + '/api/system/ca.crt';
+  $('#windowsSetupDownload').href = isRemotePwa ? apiUrl('/api/system/setup/windows') : httpUrl(primary) + '/api/system/setup/windows';
+  $('#linuxSetupDownload').href = isRemotePwa ? apiUrl('/api/system/setup/linux') : httpUrl(primary) + '/api/system/setup/linux';
+  $('#oneClickWindowsInstaller').href = isRemotePwa ? apiUrl('/api/system/app/install/windows') : httpUrl(primary) + '/api/system/app/install/windows';
+  $('#storagePath').textContent = info.storageRoot;
+  $('#openStorageBtn').hidden = !info.isHost && location.hostname !== 'localhost';
+  $('#networkReadiness').innerHTML = info.firewallReady
+    ? `<b style="color:var(--good)">LAN address: ${esc(primary)}</b><br>HTTP bootstrap: ${esc(bootstrap)}`
+    : `<b style="color:var(--orange)">Host app is not elevated.</b><br>Run the Windows setup script as Administrator once to open Firewall ports ${info.httpPort}/${info.httpsPort}/5353.`;
+  await refreshPinStatus();
+  await refreshUpdateStatus();
+}
+
+$('#copyStorageBtn').addEventListener('click', () =>
+  navigator.clipboard.writeText($('#storagePath').textContent).then(() => toast('Storage path copied', 'ok')));
+$('#openStorageBtn').addEventListener('click', async () => {
+  try { await api.post('/api/system/open-storage', {}); }
+  catch (e) { toast(e.message, 'err'); }
+});
+
+async function refreshPinStatus() {
+  const status = await api.get('/api/auth/status');
+  state.auth = status;
+  $('#pinStatus').innerHTML = status.pinRequired
+    ? '<b style="color:var(--good)">PIN protection is enabled.</b> Sessions expire after 24 hours; failed attempts are rate-limited.'
+    : '<b style="color:var(--orange)">PIN protection is off.</b> Set one on the host device before sharing the address.';
+  $('#removePinBtn').disabled = !status.pinRequired;
+}
+$('#setPinBtn').addEventListener('click', async () => {
+  const pin = await modal({ title: 'New connection PIN/passphrase (6+ chars; numeric PIN 8+ digits)', value: '' });
+  if (!pin) return;
+  const confirm = await modal({ title: 'Confirm connection PIN/passphrase', value: '' });
+  if (pin !== confirm) return toast('PINs do not match', 'err');
+  try { await api.post('/api/auth/pin', { pin }); toast('Connection PIN enabled', 'ok'); refreshPinStatus(); }
+  catch (e) { toast(e.message, 'err'); }
+});
+$('#removePinBtn').addEventListener('click', async () => {
+  const confirmation = await modal({ title: 'Type REMOVE to disable PIN security', value: '' });
+  if (confirmation !== 'REMOVE') return;
+  try { await api.del('/api/auth/pin'); toast('PIN removed', 'ok'); refreshPinStatus(); }
+  catch (e) { toast(e.message, 'err'); }
+});
+
+async function refreshUpdateStatus(force = false) {
+  const status = force ? await api.post('/api/system/update/check', {}) : await api.get('/api/system/update');
+  const message = status.lastError ||
+    (status.updateAvailable
+      ? `Version ${status.latestVersion} is available (installed: ${status.currentVersion}).`
+      : `Installed ${status.currentVersion}${status.latestVersion ? ' · latest ' + status.latestVersion : ''}.`);
+  $('#updateStatus').textContent = message;
+  $('#installUpdateBtn').disabled = !status.updateAvailable;
+}
+$('#checkUpdateBtn').addEventListener('click', async () => {
+  try { await refreshUpdateStatus(true); } catch (e) { toast(e.message, 'err'); }
+});
+$('#installUpdateBtn').addEventListener('click', async () => {
+  try {
+    const result = await api.post('/api/system/update/install', {});
+    toast(result.message, 'ok');
+  } catch (e) { toast(e.message, 'err'); }
+});
+
+/* ============================ connection PIN gate ============================ */
+async function ensureAuthenticated() {
+  const status = await api.get('/api/auth/status');
+  state.auth = status;
+  if (!status.pinRequired || status.authenticated) return;
+  $('#loginGate').hidden = false;
+  await new Promise(resolve => {
+    const submit = async () => {
+      $('#loginError').textContent = '';
+      try {
+        await api.post('/api/auth/login', { pin: $('#loginPin').value });
+        $('#loginPin').value = '';
+        $('#loginGate').hidden = true;
+        $('#loginBtn').removeEventListener('click', submit);
+        resolve();
+      } catch (e) { $('#loginError').textContent = e.message; }
+    };
+    $('#loginBtn').addEventListener('click', submit);
+    $('#loginPin').addEventListener('keydown', e => { if (e.key === 'Enter') submit(); }, { once: true });
+    $('#loginPin').focus();
+  });
+}
+
+async function ensureServer() {
+  if (!isRemotePwa) return;
+  const gate = $('#serverGate');
+  const input = $('#serverAddress');
+  const errorBox = $('#serverError');
+
+  const tryConnect = async () => {
+    if (!API_ORIGIN) throw new Error('Enter the secure local server address.');
+    const response = await fetch(API_ORIGIN + '/api/auth/status', { credentials: 'include' });
+    if (!response.ok) throw new Error(`Local server returned HTTP ${response.status}.`);
+  };
+
+  if (API_ORIGIN) {
+    try { await tryConnect(); return; }
+    catch { /* show connector with the saved address */ }
+  }
+
+  gate.hidden = false;
+  input.value = API_ORIGIN || 'https://192.168.124.4';
+  await new Promise(resolve => {
+    const submit = async () => {
+      errorBox.textContent = '';
+      try {
+        API_ORIGIN = input.value.trim().replace(/\/+$/, '');
+        if (!API_ORIGIN.startsWith('https://'))
+          throw new Error('Use the HTTPS address after installing the Ionity certificate.');
+        await tryConnect();
+        localStorage.setItem('ionityServer', API_ORIGIN);
+        gate.hidden = true;
+        $('#serverConnectBtn').removeEventListener('click', submit);
+        resolve();
+      } catch (e) {
+        errorBox.textContent = e.message + ' Check the certificate, firewall, and that both devices are on the same Wi-Fi.';
+      }
+    };
+    $('#serverConnectBtn').addEventListener('click', submit);
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+  });
 }
 
 /* ============================ live updates (SSE) ============================ */
 function connectEvents() {
-  const es = new EventSource('/api/system/events');
+  const es = new EventSource(apiUrl('/api/system/events'), { withCredentials: true });
   es.onopen = () => $('#connBadge').classList.remove('off');
   es.onerror = () => $('#connBadge').classList.add('off');
   es.onmessage = ev => {
@@ -726,6 +993,8 @@ function connectEvents() {
 
 /* ============================ boot ============================ */
 async function boot() {
+  await ensureServer();
+  await ensureAuthenticated();
   connectEvents();
   try {
     const info = await api.get('/api/system/info');
@@ -737,6 +1006,6 @@ async function boot() {
   } catch { }
   const hash = decodeURIComponent(location.hash.slice(1));
   await loadDir(hash || '');
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 boot();

@@ -3,8 +3,21 @@ name: build
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
+  schedule:
+    # Daily 12:00 South Africa Standard Time (UTC+2)
+    - cron: '0 10 * * *'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -28,4 +41,45 @@ jobs:
           path: |
             dist/IonityLocalDrive-win-x64.exe
             dist/ionity-local-drive-linux-x64.sh
+            dist/ionity-local-drive-linux-arm64.sh
+            dist/ionity-host-setup.ps1
           retention-days: 30
+
+      - name: Prepare GitHub Pages PWA
+        if: github.ref == 'refs/heads/main'
+        run: |
+          cp -R src/IonityLocalDrive/wwwroot pages
+          jq '.start_url = "./" | .scope = "./" | del(.share_target) | (.icons[].src |= ltrimstr("/"))' \
+            pages/manifest.webmanifest > pages/manifest.tmp
+          mv pages/manifest.tmp pages/manifest.webmanifest
+
+      - name: Upload GitHub Pages PWA
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages
+
+      - name: Publish GitHub release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/IonityLocalDrive-win-x64.exe \
+            dist/ionity-local-drive-linux-x64.sh \
+            dist/ionity-local-drive-linux-arm64.sh \
+            dist/ionity-host-setup.ps1 \
+            --title "Ionity Local Drive ${GITHUB_REF_NAME}" \
+            --generate-notes
+
+  deploy-pages:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy GitHub Pages PWA
+        id: deployment
+        uses: actions/deploy-pages@v4

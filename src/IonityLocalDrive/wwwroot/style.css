@@ -4,11 +4,11 @@
    ========================================================================== */
 
 /* ---- brand fonts (bundled, offline) ---- */
-@font-face { font-family: 'Space Grotesk'; font-weight: 500; font-display: swap; src: url('/fonts/SpaceGrotesk-500.woff2') format('woff2'); }
-@font-face { font-family: 'Space Grotesk'; font-weight: 700; font-display: swap; src: url('/fonts/SpaceGrotesk-700.woff2') format('woff2'); }
-@font-face { font-family: 'Inter'; font-weight: 400; font-display: swap; src: url('/fonts/Inter-400.woff2') format('woff2'); }
-@font-face { font-family: 'Inter'; font-weight: 600; font-display: swap; src: url('/fonts/Inter-600.woff2') format('woff2'); }
-@font-face { font-family: 'JetBrains Mono'; font-weight: 400; font-display: swap; src: url('/fonts/JetBrainsMono-400.woff2') format('woff2'); }
+@font-face { font-family: 'Space Grotesk'; font-weight: 500; font-display: swap; src: url('fonts/SpaceGrotesk-500.woff2') format('woff2'); }
+@font-face { font-family: 'Space Grotesk'; font-weight: 700; font-display: swap; src: url('fonts/SpaceGrotesk-700.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-weight: 400; font-display: swap; src: url('fonts/Inter-400.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-weight: 600; font-display: swap; src: url('fonts/Inter-600.woff2') format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-weight: 400; font-display: swap; src: url('fonts/JetBrainsMono-400.woff2') format('woff2'); }
 
 /* ---- IONITY design tokens ---- */
 :root {
@@ -164,6 +164,20 @@ h2 .ic, .nav-item .ic { width: 21px; height: 21px; vertical-align: -4px; }
   color: var(--muted); font-size: 12px; background: var(--bg-2); font-family: var(--f-mono);
 }
 
+#explorerSplit { flex: 1; min-height: 0; display: grid; grid-template-columns: 255px 1fr; }
+#folderTreePanel { min-width: 0; overflow: auto; border-right: 1px solid var(--line); background: var(--bg-2); padding: 9px 7px; }
+#filePane { min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.tree-title { display: flex; align-items: center; gap: 6px; padding: 5px 8px 10px; color: var(--muted); font: 11px var(--f-mono); letter-spacing: .12em; }
+.tree-title .ic { width: 15px; height: 15px; }
+.tree-node { min-width: 0; }
+.tree-row { display: flex; align-items: center; min-width: 0; padding: 4px 5px; border-radius: 6px; cursor: pointer; }
+.tree-row:hover { background: var(--surface); }
+.tree-row.active { color: var(--cyan); background: var(--grad-soft); }
+.tree-expander { width: 18px; flex: 0 0 18px; border: 0; background: none; color: var(--muted); padding: 0; cursor: pointer; font-size: 11px; }
+.tree-row > .ic { width: 17px; height: 17px; margin-right: 6px; }
+.tree-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.tree-children { margin-left: 14px; }
+
 .snippet { color: var(--muted); font-size: 11.5px; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
 
 /* ---------- pastezone ---------- */
@@ -282,6 +296,18 @@ kbd { background: var(--surface-2); border: 1px solid var(--line); border-radius
 .sync-log .up { color: var(--cyan); }
 .sync-log .down { color: var(--amber); }
 .sync-log .same { color: var(--muted); }
+.secure-input { flex: 1; min-width: 220px; background: var(--surface-2); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-s); padding: 10px 12px; }
+.secure-input:focus { outline: none; border-color: var(--cyan); box-shadow: var(--glow); }
+.storage-path { flex: 1; min-width: 260px; padding: 9px 11px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 7px; overflow-wrap: anywhere; color: var(--ice); }
+#vaultFiles { margin-top: 14px; }
+.vault-entry { display: flex; align-items: center; gap: 9px; border-bottom: 1px solid var(--line); padding: 8px; }
+.vault-entry .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#loginGate, #serverGate { position: fixed; inset: 0; z-index: 1000; background: rgba(4,5,9,.98); display: grid; place-items: center; }
+.login-card { width: min(420px, 92vw); padding: 28px; border: 1px solid var(--line-strong); border-radius: 18px; background: var(--surface); box-shadow: var(--glow); text-align: center; }
+.login-card img { width: 170px; margin: 0 auto 12px; }
+.login-card .secure-input { display: block; width: 100%; margin: 16px 0 10px; }
+.login-card .tbtn { width: 100%; justify-content: center; padding: 11px; }
+.login-error { min-height: 1.5em; color: var(--bad); }
 
 /* ---------- mobile ---------- */
 @media (max-width: 760px) {
@@ -294,6 +320,8 @@ kbd { background: var(--surface-2); border: 1px solid var(--line); border-radius
   }
   #sidebar.open { transform: none; }
   #fileList.grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+  #explorerSplit { grid-template-columns: 1fr; }
+  #folderTreePanel { display: none; }
   .entry .meta { display: none; }
   #toolbar { padding: 8px; gap: 4px; }
   .tbtn { padding: 7px 9px; font-size: 12px; }

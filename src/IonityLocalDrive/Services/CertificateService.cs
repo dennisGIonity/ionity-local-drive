@@ -23,7 +23,10 @@ public static class CertificateService
                 var existing = X509CertificateLoader.LoadPkcs12FromFile(cfg.CertPath, "ionity");
                 // Regenerate when expiring soon or when LAN IPs changed since issuance.
                 if (existing.NotAfter > DateTime.Now.AddDays(30) && SansCoverCurrentIps(existing))
+                {
+                    TrustRootForCurrentUser(cfg.CaCertPath);
                     return existing;
+                }
             }
             catch { /* fall through to regenerate */ }
         }
@@ -37,6 +40,7 @@ public static class CertificateService
             Convert.ToBase64String(ca.Export(X509ContentType.Cert), Base64FormattingOptions.InsertLineBreaks) +
             "\n-----END CERTIFICATE-----\n");
 
+        TrustRootForCurrentUser(cfg.CaCertPath);
         return X509CertificateLoader.LoadPkcs12FromFile(cfg.CertPath, "ionity");
     }
 
@@ -87,15 +91,80 @@ public static class CertificateService
 
     public static List<IPAddress> GetLanIps()
     {
-        var result = new List<IPAddress>();
+        return GetLanInterfaces().SelectMany(x => x.Addresses).Distinct().ToList();
+    }
+
+    public static IPAddress? GetPrimaryLanIp()
+    {
+        return GetLanInterfaces()
+            .OrderByDescending(x => x.HasDefaultGateway)
+            .ThenBy(x => x.InterfaceIndex)
+            .SelectMany(x => x.Addresses)
+            .FirstOrDefault();
+    }
+
+    private static IEnumerable<LanInterface> GetLanInterfaces()
+    {
         foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
         {
             if (nic.OperationalStatus != OperationalStatus.Up) continue;
             if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
-            foreach (var addr in nic.GetIPProperties().UnicastAddresses)
-                if (addr.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(addr.Address))
-                    result.Add(addr.Address);
+
+            var description = $"{nic.Name} {nic.Description}";
+            if (IsVirtualOrVpn(description)) continue;
+
+            IPInterfaceProperties properties;
+            try { properties = nic.GetIPProperties(); }
+            catch (NetworkInformationException) { continue; }
+
+            var addresses = properties.UnicastAddresses
+                .Select(x => x.Address)
+                .Where(x => x.AddressFamily == AddressFamily.InterNetwork && IsPrivateLanAddress(x))
+                .ToList();
+            if (addresses.Count == 0) continue;
+
+            var hasGateway = properties.GatewayAddresses.Any(x =>
+                x.Address.AddressFamily == AddressFamily.InterNetwork &&
+                !x.Address.Equals(IPAddress.Any));
+            var index = properties.GetIPv4Properties()?.Index ?? int.MaxValue;
+            yield return new LanInterface(addresses, hasGateway, index);
         }
-        return result;
     }
+
+    private static bool IsVirtualOrVpn(string description)
+    {
+        string[] blocked =
+        [
+            "vpn", "wireguard", "proton", "hyper-v", "vethernet", "virtual",
+            "wsl", "docker", "loopback", "tailscale", "zerotier", "hamachi"
+        ];
+        return blocked.Any(x => description.Contains(x, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool IsPrivateLanAddress(IPAddress address)
+    {
+        var bytes = address.GetAddressBytes();
+        return bytes[0] == 10 ||
+               (bytes[0] == 172 && bytes[1] is >= 16 and <= 31) ||
+               (bytes[0] == 192 && bytes[1] == 168);
+    }
+
+    private static void TrustRootForCurrentUser(string caPath)
+    {
+        if (!OperatingSystem.IsWindows() || !File.Exists(caPath)) return;
+        try
+        {
+            var ca = X509CertificateLoader.LoadCertificateFromFile(caPath);
+            using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
+            store.Open(OpenFlags.ReadWrite);
+            if (!store.Certificates.Any(x => x.Thumbprint == ca.Thumbprint))
+                store.Add(ca);
+        }
+        catch
+        {
+            // Other devices still install the exported CA through the HTTP bootstrap page.
+        }
+    }
+
+    private sealed record LanInterface(List<IPAddress> Addresses, bool HasDefaultGateway, int InterfaceIndex);
 }

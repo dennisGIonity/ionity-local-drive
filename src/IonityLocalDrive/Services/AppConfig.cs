@@ -24,6 +24,20 @@ public sealed class AppConfig
     public string? AiModel { get; set; } = "llama3.2";
     public string? AiApiKey { get; set; }
 
+    // Updates. A private repository requires a fine-grained read-only token here or in GITHUB_TOKEN.
+    public string UpdateRepository { get; set; } = "Ionity-Global-Pty-Ltd/ionity-local-drive";
+    public string? UpdateToken { get; set; }
+    public bool AutoInstallUpdates { get; set; } = true;
+    public int UpdateHourLocal { get; set; } = 12;
+
+    // Optional connection PIN. Only a salted PBKDF2 hash is persisted.
+    public string? PinSalt { get; set; }
+    public string? PinHash { get; set; }
+    public string[] AllowedPwaOrigins { get; set; } =
+    [
+        "https://ionity-global-pty-ltd.github.io"
+    ];
+
     [JsonIgnore] public string BaseDir { get; private set; } = "";
     [JsonIgnore] public string DataDir => Path.Combine(BaseDir, "ionity-data");
     [JsonIgnore] public string CertPath => Path.Combine(DataDir, "ionity-server.pfx");

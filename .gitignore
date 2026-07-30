@@ -9,7 +9,9 @@ publish/
 IonityDrive/
 ionity-data/
 *.pfx
+*.crt
 *.log
+windows
 
 # OS
 Thumbs.db
