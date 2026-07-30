@@ -17,15 +17,21 @@ public static class AuthApi
                 isHost = IPAddress.IsLoopback(context.Connection.RemoteIpAddress ?? IPAddress.None)
             }));
 
-        g.MapPost("/login", (PinBody body, SecurityService security, HttpContext context) =>
+        g.MapPost("/login", async (PinBody body, SecurityService security, IntrusionGuardService guard, HttpContext context) =>
         {
             try
             {
                 var token = security.Login(body.Pin, context.Connection.RemoteIpAddress);
+                guard.RegisterSuccess(context.Connection.RemoteIpAddress);
                 context.Response.Cookies.Append(SecurityService.CookieName, token, CookieOptions(context));
                 return Results.Ok();
             }
-            catch (UnauthorizedAccessException ex) { return Results.Json(new { error = ex.Message }, statusCode: 401); }
+            catch (UnauthorizedAccessException ex)
+            {
+                await IntrusionGuardService.TimingNoise();
+                guard.RegisterMiss(context.Connection.RemoteIpAddress, "PIN miss");
+                return Results.Json(new { error = ex.Message }, statusCode: 401);
+            }
             catch (InvalidOperationException ex) { return Results.Json(new { error = ex.Message }, statusCode: 429); }
         });
 

@@ -1,6 +1,6 @@
 /* Ionity Local Drive — service worker: cache the app shell, network-first for everything else */
-const CACHE = 'ionity-drive-v7';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'icons.js', 'lib-qrcode.min.js', 'lib-marked.min.js', 'manifest.webmanifest',
+const CACHE = 'ionity-drive-v8';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'icons.js', 'lib-qrcode.min.js', 'lib-marked.min.js', 'guide.js', 'manifest.webmanifest',
   'assets/ionity-logo-transparent.png', 'assets/icon-192.png', 'assets/icon-512.png', 'assets/favicon.ico',
   'fonts/SpaceGrotesk-500.woff2', 'fonts/SpaceGrotesk-700.woff2', 'fonts/Inter-400.woff2', 'fonts/Inter-600.woff2', 'fonts/JetBrainsMono-400.woff2'];
 

@@ -32,7 +32,7 @@ public static class PairApi
         g.MapGet("/challenge", (PairingService pairing) =>
             Results.Json(new { nonce = pairing.IssueNonce() }));
 
-        g.MapPost("/complete", async (HttpContext ctx, PairingService pairing) =>
+        g.MapPost("/complete", async (HttpContext ctx, PairingService pairing, IntrusionGuardService guard) =>
         {
             var body = await ctx.Request.ReadFromJsonAsync<PairRequest>();
             if (body is null || string.IsNullOrWhiteSpace(body.Nonce) || string.IsNullOrWhiteSpace(body.Proof))
@@ -42,6 +42,7 @@ public static class PairApi
                 var device = pairing.CompletePairing(
                     body.Nonce, body.Proof, body.Name ?? "Device",
                     ctx.Connection.RemoteIpAddress?.ToString());
+                guard.RegisterSuccess(ctx.Connection.RemoteIpAddress);
                 ctx.Response.Cookies.Append(PairingService.CookieName, device.PlainToken!, new CookieOptions
                 {
                     HttpOnly = true,
@@ -51,7 +52,12 @@ public static class PairApi
                 });
                 return Results.Json(new { ok = true, id = device.Id, name = device.Name, token = device.PlainToken });
             }
-            catch (UnauthorizedAccessException e) { return Results.Json(new { error = e.Message }, statusCode: 401); }
+            catch (UnauthorizedAccessException e)
+            {
+                await IntrusionGuardService.TimingNoise();
+                guard.RegisterMiss(ctx.Connection.RemoteIpAddress, "pairing code miss");
+                return Results.Json(new { error = e.Message }, statusCode: 401);
+            }
             catch (InvalidOperationException e) { return Results.Json(new { error = e.Message }, statusCode: 429); }
         });
 

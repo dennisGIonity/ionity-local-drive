@@ -46,6 +46,7 @@ builder.Logging.AddProvider(logBuffer);
 
 builder.WebHost.ConfigureKestrel(k =>
 {
+    k.AddServerHeader = false;
     k.Limits.MaxRequestBodySize = cfg.MaxUploadBytes;
     k.Listen(IPAddress.Any, httpPort);
     k.Listen(IPAddress.Any, httpsPort, lo =>
@@ -71,6 +72,7 @@ builder.Services.AddSingleton<SearchService>();
 builder.Services.AddSingleton<PasteZoneService>();
 builder.Services.AddSingleton<AiService>();
 builder.Services.AddSingleton<SecurityService>();
+builder.Services.AddSingleton<IntrusionGuardService>();
 builder.Services.AddSingleton<PairingService>();
 builder.Services.AddHostedService<TrayIconService>();
 builder.Services.AddHostedService<ConsoleDashboardService>();
@@ -84,6 +86,25 @@ builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
 var app = builder.Build();
 
 app.UseResponseCompression();
+// Intrusion guard — banned IPs get one uniform minimal answer, nothing else.
+app.Use(async (ctx, next) =>
+{
+    var guard = ctx.RequestServices.GetRequiredService<IntrusionGuardService>();
+    if (guard.IsBanned(ctx.Connection.RemoteIpAddress))
+    {
+        await IntrusionGuardService.TimingNoise();
+        ctx.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        ctx.Response.Headers.RetryAfter = "900";
+        await ctx.Response.WriteAsync("Too many requests.");
+        return;
+    }
+    await next();
+    // Count API/dav security misses so scanners and brute-forcers get banned.
+    if (ctx.Response.StatusCode is 401 or 403 ||
+        (ctx.Response.StatusCode == 404 &&
+         (ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/dav"))))
+        guard.RegisterMiss(ctx.Connection.RemoteIpAddress, $"{ctx.Response.StatusCode} {ctx.Request.Method} {ctx.Request.Path}");
+});
 app.Use(async (ctx, next) =>
 {
     var origin = ctx.Request.Headers.Origin.ToString().TrimEnd('/');
@@ -111,10 +132,15 @@ app.Use(async (ctx, next) =>
     ctx.Response.Headers.XContentTypeOptions = "nosniff";
     ctx.Response.Headers.XFrameOptions = "DENY";
     ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
-    ctx.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+    ctx.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
+    ctx.Response.Headers["X-Permitted-Cross-Domain-Policies"] = "none";
+    ctx.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
+    ctx.Response.Headers["Cross-Origin-Resource-Policy"] = "cross-origin"; // LAN PWA needs assets cross-origin
+    ctx.Response.Headers.Remove("Server");
     ctx.Response.Headers.ContentSecurityPolicy =
         "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; " +
-        "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'";
+        "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; " +
+        "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
     if (ctx.Request.IsHttps)
         ctx.Response.Headers.StrictTransportSecurity = "max-age=31536000";
     await next();
