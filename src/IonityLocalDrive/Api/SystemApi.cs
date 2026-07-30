@@ -71,6 +71,69 @@ public static class SystemApi
                 ? Results.File(cfg.CaCertPath, "application/x-x509-ca-cert", "ionity-root-ca.crt")
                 : Results.NotFound());
 
+        // iPhone/iPad one-tap trust: a configuration profile embedding the root CA.
+        g.MapGet("/ca.mobileconfig", (AppConfig cfg) =>
+        {
+            if (!File.Exists(cfg.CaCertPath)) return Results.NotFound();
+            var pem = File.ReadAllText(cfg.CaCertPath);
+            var der = Convert.FromBase64String(string.Concat(
+                pem.Split('\n').Where(l => !l.Contains("CERTIFICATE") && l.Trim().Length > 0)));
+            var payloadUuid = Guid.NewGuid().ToString().ToUpperInvariant();
+            var profileUuid = Guid.NewGuid().ToString().ToUpperInvariant();
+            var plist = $"""
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+                <plist version="1.0"><dict>
+                  <key>PayloadContent</key><array><dict>
+                    <key>PayloadCertificateFileName</key><string>ionity-root-ca.crt</string>
+                    <key>PayloadContent</key><data>{Convert.ToBase64String(der)}</data>
+                    <key>PayloadDescription</key><string>Trusts the Ionity Local Drive root certificate</string>
+                    <key>PayloadDisplayName</key><string>Ionity Local Root CA</string>
+                    <key>PayloadIdentifier</key><string>za.co.ionity.localdrive.ca.{payloadUuid}</string>
+                    <key>PayloadType</key><string>com.apple.security.root</string>
+                    <key>PayloadUUID</key><string>{payloadUuid}</string>
+                    <key>PayloadVersion</key><integer>1</integer>
+                  </dict></array>
+                  <key>PayloadDescription</key><string>Secure HTTPS access to your Ionity Local Drive on this Wi-Fi.</string>
+                  <key>PayloadDisplayName</key><string>Ionity Local Drive</string>
+                  <key>PayloadIdentifier</key><string>za.co.ionity.localdrive.{profileUuid}</string>
+                  <key>PayloadOrganization</key><string>Ionity Global (Pty) Ltd</string>
+                  <key>PayloadType</key><string>Configuration</string>
+                  <key>PayloadUUID</key><string>{profileUuid}</string>
+                  <key>PayloadVersion</key><integer>1</integer>
+                </dict></plist>
+                """;
+            return Results.File(Encoding.UTF8.GetBytes(plist),
+                "application/x-apple-aspen-config", "ionity-local-drive.mobileconfig");
+        });
+
+        // Certificate automation status + manual renewal (host only).
+        g.MapGet("/cert/status", (AppConfig cfg) =>
+        {
+            var cert = CertificateService.Current;
+            if (cert is null) return Results.NotFound(new { error = "No certificate loaded." });
+            var sans = cert.Extensions["2.5.29.17"]?.Format(false) ?? "";
+            return Results.Json(new
+            {
+                thumbprint = cert.Thumbprint,
+                notAfter = cert.NotAfter,
+                daysLeft = (int)(cert.NotAfter - DateTime.Now).TotalDays,
+                coversCurrentNetwork = !CertificateService.NeedsRenewal(cert, cfg),
+                sans,
+                automation = "Auto-renews on expiry or network change and hot-swaps without restart."
+            });
+        });
+
+        g.MapPost("/cert/renew", (CertificateMonitorService monitor, HttpContext context) =>
+        {
+            if (!IPAddress.IsLoopback(context.Connection.RemoteIpAddress ?? IPAddress.None))
+                return Results.Forbid();
+            var renewed = monitor.CheckAndRenew("manual renew", force: true);
+            return renewed is null
+                ? Results.Json(new { error = "Renewal already in progress." }, statusCode: 409)
+                : Results.Json(new { ok = true, thumbprint = renewed.Thumbprint, notAfter = renewed.NotAfter });
+        });
+
         g.MapGet("/bootstrap", (AppConfig cfg) =>
         {
             var ip = CertificateService.GetPrimaryLanIp()?.ToString() ?? "127.0.0.1";
@@ -89,6 +152,7 @@ public static class SystemApi
                 <li>Android: Settings → Security/Encryption → Install certificate → CA certificate.</li>
                 <li>Return here and open the secure app.</li></ol>
                 <p><a class="btn" href="{{http}}/api/system/ca.crt" download="ionity-root-ca.crt">1. Download certificate</a>
+                <a class="btn" href="{{http}}/api/system/ca.mobileconfig">iPhone/iPad: install profile</a>
                 <a class="btn" href="{{https}}/">2. Open secure app</a></p>
                 <p class="warn">If neither button responds, Windows Firewall is blocking the server. On the host PC, download and run the Windows setup script as Administrator.</p>
                 <p><a class="btn" href="{{http}}/api/system/setup/windows" download="ionity-setup.ps1">Windows host setup</a></p>

@@ -1020,6 +1020,19 @@ async function loadSetup() {
   qEl.title = bootstrap;
   $$('#view-setup a[href^="/api/"]').forEach(a => a.href = apiUrl(a.getAttribute('href')));
   $('#caDownload').href = isRemotePwa ? apiUrl('/api/system/ca.crt') : httpUrl(primary) + '/api/system/ca.crt';
+  $('#caMobileconfig').href = isRemotePwa ? apiUrl('/api/system/ca.mobileconfig') : httpUrl(primary) + '/api/system/ca.mobileconfig';
+  const ua = navigator.userAgent;
+  $('#certPlatformHint').innerHTML =
+    /iPhone|iPad|iPod/.test(ua) ? 'This device: tap <b>1-tap profile</b>, then Settings → Profile Downloaded → Install → General → About → Certificate Trust Settings → enable.'
+    : /Android/.test(ua) ? 'This device: download the certificate, then Settings → Security → Install a certificate → CA certificate.'
+    : /Windows/.test(ua) ? 'This device: double-click the downloaded file → Install → “Trusted Root Certification Authorities”. Or run the Windows script below — it does certificate + friendly name in one go.'
+    : 'This device: copy to /usr/local/share/ca-certificates and run update-ca-certificates — or run the Linux script below.';
+  try {
+    const cs = await api.get('/api/system/cert/status');
+    $('#certAutoStatus').innerHTML =
+      `<b style="color:var(--good)">Certificate automation active.</b> Valid ${cs.daysLeft} more days · ` +
+      `${cs.coversCurrentNetwork ? 'covers this network' : 'renewing for new network…'} · auto-renews and hot-swaps, no restart.`;
+  } catch { /* older host */ }
   $('#windowsSetupDownload').href = isRemotePwa ? apiUrl('/api/system/setup/windows') : httpUrl(primary) + '/api/system/setup/windows';
   $('#linuxSetupDownload').href = isRemotePwa ? apiUrl('/api/system/setup/linux') : httpUrl(primary) + '/api/system/setup/linux';
   $('#oneClickWindowsInstaller').href = isRemotePwa ? apiUrl('/api/system/app/install/windows') : httpUrl(primary) + '/api/system/app/install/windows';
@@ -1334,6 +1347,18 @@ function connectEvents() {
     } catch { }
   };
 }
+
+/* Anti-stale guard: phones drop SSE silently (sleep, Wi-Fi hop). Refresh the
+   listing whenever the app returns to the foreground and every 30 s while visible. */
+function refreshIfStale() {
+  if (document.hidden || state.searchMode) return;
+  if (state.view === 'files') loadDir(state.path);
+  if (state.view === 'paste') loadPaste();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshIfStale(); });
+window.addEventListener('online', refreshIfStale);
+window.addEventListener('pageshow', e => { if (e.persisted) refreshIfStale(); }); // bfcache restore
+setInterval(refreshIfStale, 30000);
 
 /* ============================ boot ============================ */
 async function boot() {

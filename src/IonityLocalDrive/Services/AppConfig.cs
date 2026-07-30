@@ -5,7 +5,7 @@ namespace IonityLocalDrive.Services;
 
 public sealed class AppConfig
 {
-    public string Domain { get; set; } = "ionity.wifi-drive";
+    public string Domain { get; set; } = "ionity.wifi.storage";
     public string MdnsName { get; set; } = "ionity";
     public int HttpsPort { get; set; } = 443;
     public int HttpsFallbackPort { get; set; } = 8443;
@@ -61,6 +61,12 @@ public sealed class AppConfig
         else cfg = new AppConfig();
 
         cfg.BaseDir = baseDir;
+        // Migrate old default domains from persisted configs (user-customized names are kept).
+        if (cfg.Domain is "ionity.local.home" or "ionity.wifi-drive")
+        {
+            cfg.Domain = "ionity.wifi.storage";
+            try { File.WriteAllText(cfgPath, JsonSerializer.Serialize(cfg, JsonOpts)); } catch { }
+        }
         if (string.IsNullOrWhiteSpace(cfg.StorageRoot))
             cfg.StorageRoot = Path.Combine(baseDir, "IonityDrive");
 

@@ -13,42 +13,94 @@ namespace IonityLocalDrive.Services;
 /// </summary>
 public static class CertificateService
 {
+    /// <summary>Currently served HTTPS certificate — hot-swappable without restart.</summary>
+    private static volatile X509Certificate2? _current;
+    public static X509Certificate2? Current => _current;
+
     public static X509Certificate2 GetOrCreate(AppConfig cfg, out string caPath)
     {
         caPath = cfg.CaCertPath;
+        var ca = LoadOrCreateRootCa(cfg);
+
         if (File.Exists(cfg.CertPath))
         {
             try
             {
                 var existing = X509CertificateLoader.LoadPkcs12FromFile(cfg.CertPath, "ionity");
-                // Regenerate when expiring soon, or when the domain / LAN IPs changed since issuance.
-                if (existing.NotAfter > DateTime.Now.AddDays(30) && SansCoverCurrentIps(existing)
-                    && (existing.Extensions["2.5.29.17"]?.Format(false) ?? "").Contains(cfg.Domain))
+                if (!NeedsRenewal(existing, cfg))
                 {
                     TrustRootForCurrentUser(cfg.CaCertPath);
+                    _current = existing;
                     return existing;
                 }
             }
-            catch { /* fall through to regenerate */ }
+            catch { /* fall through to reissue */ }
+        }
+
+        var server = IssueServerCert(cfg, ca);
+        TrustRootForCurrentUser(cfg.CaCertPath);
+        _current = server;
+        return server;
+    }
+
+    /// <summary>Expiring soon, LAN IPs changed, or the friendly domain changed?</summary>
+    public static bool NeedsRenewal(X509Certificate2 cert, AppConfig cfg)
+    {
+        var sanText = cert.Extensions["2.5.29.17"]?.Format(false) ?? "";
+        return cert.NotAfter <= DateTime.Now.AddDays(30)
+            || !GetLanIps().All(ip => sanText.Contains(ip.ToString()))
+            || !sanText.Contains(cfg.Domain);
+    }
+
+    /// <summary>Reissues the server certificate from the persistent CA and hot-swaps it. Devices keep their trust.</summary>
+    public static X509Certificate2 Renew(AppConfig cfg)
+    {
+        var server = IssueServerCert(cfg, LoadOrCreateRootCa(cfg));
+        _current = server;
+        return server;
+    }
+
+    /// <summary>
+    /// The root CA persists (key and all) so devices trust it exactly once; only
+    /// short-lived server certificates rotate beneath it.
+    /// </summary>
+    private static X509Certificate2 LoadOrCreateRootCa(AppConfig cfg)
+    {
+        var caPfxPath = Path.Combine(cfg.DataDir, "ionity-root-ca.pfx");
+        if (File.Exists(caPfxPath))
+        {
+            try
+            {
+                var existing = X509CertificateLoader.LoadPkcs12FromFile(caPfxPath, "ionity");
+                if (existing.HasPrivateKey && existing.NotAfter > DateTime.Now.AddYears(1))
+                {
+                    EnsureCaExported(existing, cfg.CaCertPath);
+                    return existing;
+                }
+            }
+            catch { /* corrupt — recreate below */ }
         }
 
         var ca = CreateRootCa();
-        var server = CreateServerCert(cfg, ca);
-
-        File.WriteAllBytes(cfg.CertPath, server.Export(X509ContentType.Pfx, "ionity"));
-        File.WriteAllText(cfg.CaCertPath,
-            "-----BEGIN CERTIFICATE-----\n" +
-            Convert.ToBase64String(ca.Export(X509ContentType.Cert), Base64FormattingOptions.InsertLineBreaks) +
-            "\n-----END CERTIFICATE-----\n");
-
-        TrustRootForCurrentUser(cfg.CaCertPath);
-        return X509CertificateLoader.LoadPkcs12FromFile(cfg.CertPath, "ionity");
+        File.WriteAllBytes(caPfxPath, ca.Export(X509ContentType.Pfx, "ionity"));
+        EnsureCaExported(ca, cfg.CaCertPath);
+        return ca;
     }
 
-    private static bool SansCoverCurrentIps(X509Certificate2 cert)
+    private static void EnsureCaExported(X509Certificate2 ca, string caCertPath)
     {
-        var sanText = cert.Extensions["2.5.29.17"]?.Format(false) ?? "";
-        return GetLanIps().All(ip => sanText.Contains(ip.ToString()));
+        var pem = "-----BEGIN CERTIFICATE-----\n" +
+                  Convert.ToBase64String(ca.Export(X509ContentType.Cert), Base64FormattingOptions.InsertLineBreaks) +
+                  "\n-----END CERTIFICATE-----\n";
+        if (!File.Exists(caCertPath) || File.ReadAllText(caCertPath) != pem)
+            File.WriteAllText(caCertPath, pem);
+    }
+
+    private static X509Certificate2 IssueServerCert(AppConfig cfg, X509Certificate2 ca)
+    {
+        var server = CreateServerCert(cfg, ca);
+        File.WriteAllBytes(cfg.CertPath, server.Export(X509ContentType.Pfx, "ionity"));
+        return X509CertificateLoader.LoadPkcs12FromFile(cfg.CertPath, "ionity");
     }
 
     private static X509Certificate2 CreateRootCa()

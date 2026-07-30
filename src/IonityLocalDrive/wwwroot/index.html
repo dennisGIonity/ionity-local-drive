@@ -9,7 +9,7 @@
 <link rel="icon" href="assets/favicon.ico">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=1.4.0">
+<link rel="stylesheet" href="style.css?v=1.5.0">
 </head>
 <body>
 <div id="app">
@@ -226,20 +226,24 @@
           <div id="addrList" class="mono small"></div>
         </div>
         <div class="card">
-          <h3><span data-ic="shield"></span>Trust the certificate</h3>
-          <p class="muted small">Download the Ionity root CA once per device to get the green-lock HTTPS.</p>
-          <a class="tbtn primary" id="caDownload" href="/api/system/ca.crt" download="ionity-root-ca.crt" data-ic="download">Download ionity-root-ca.crt</a>
-          <p class="muted small">Windows: double-click → Install → “Trusted Root Certification Authorities”.<br>
-             Android: Settings → Security → Install a certificate → CA certificate.<br>
-             Linux: copy to /usr/local/share/ca-certificates &amp; run update-ca-certificates.</p>
+          <h3><span data-ic="shield"></span>Trust the certificate <span class="muted small">— automated</span></h3>
+          <p id="certAutoStatus" class="muted small">The host renews and hot-swaps its HTTPS certificate automatically when the network changes — you trust the Ionity root once per device, ever.</p>
+          <div class="row wrap" id="certAutoButtons">
+            <a class="tbtn primary" id="caDownload" href="/api/system/ca.crt" download="ionity-root-ca.crt" data-ic="download">Download ionity-root-ca.crt</a>
+            <a class="tbtn" id="caMobileconfig" href="/api/system/ca.mobileconfig" data-ic="phone">iPhone/iPad: 1-tap profile</a>
+          </div>
+          <p class="muted small" id="certPlatformHint"></p>
         </div>
         <div class="card wide">
-          <h3><span data-ic="home"></span>Use the friendly name <span class="mono" id="domainLabel">ionity.wifi-drive</span></h3>
+          <h3><span data-ic="home"></span>Use the friendly name <span class="mono" id="domainLabel">ionity.wifi.storage</span></h3>
           <p class="muted small">The <b>ionity.local</b> address works automatically (mDNS). For the friendly domain, add one hosts-file line per device — ready-made scripts:</p>
           <div class="row">
             <a class="tbtn" id="windowsSetupDownload" href="/api/system/setup/windows" download="ionity-setup.ps1" data-ic="download">Windows script (.ps1)</a>
             <a class="tbtn" id="linuxSetupDownload" href="/api/system/setup/linux" download="ionity-setup.sh" data-ic="download">Linux script (.sh)</a>
           </div>
+          <p class="muted small" style="margin-top:10px">
+            <b>Why this is safe from DNS spoofing/snooping:</b> the name resolves only on your own Wi-Fi (mDNS multicast or a local hosts entry) — no query ever reaches an ISP or public resolver, so there is nothing to intercept and DoH/DoT/DNSSEC don't apply. Even a faked IP or name can't present a certificate signed by <b>your</b> Ionity root CA, so a trusted-HTTPS device refuses the connection. With the CA installed, every byte is TLS-encrypted end-to-end.
+          </p>
         </div>
         <div class="card wide">
           <h3><span data-ic="drive"></span>Actual host storage location</h3>
@@ -372,10 +376,10 @@
   <div id="toasts"></div>
 </div>
 
-<script src="icons.js?v=1.4.0"></script>
+<script src="icons.js?v=1.5.0"></script>
 <script src="lib-qrcode.min.js"></script>
 <script src="lib-marked.min.js"></script>
-<script src="app.js?v=1.4.0"></script>
-<script src="guide.js?v=1.4.0"></script>
+<script src="app.js?v=1.5.0"></script>
+<script src="guide.js?v=1.5.0"></script>
 </body>
 </html>

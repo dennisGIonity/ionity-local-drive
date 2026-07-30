@@ -103,6 +103,16 @@ const GUIDE_KB = [
     q: 'who devices connected authorized revoke kick remove trust',
     t: 'Managing authorized devices',
     a: 'Connect & Setup → Authorized devices lists every paired device with its name, IP and last-seen time. Revoke instantly cuts a device off — its token dies immediately. Only token hashes are stored on disk.'
+  },
+  {
+    q: 'dns spoofing hijacking dot doh dnssec interception snooping secure lookup safe',
+    t: 'DNS security (spoofing, snooping, DoT/DoH/DNSSEC)',
+    a: 'DoT, DoH and DNSSEC protect DNS lookups that leave your network to public resolvers/ISPs. Ionity never makes such lookups: it is reached by direct LAN IP, by ionity.local (mDNS, multicast on your own Wi-Fi — nothing sent to any ISP), or by a local hosts-file entry. So there is no public query to intercept. Spoofing/hijacking is also neutralised by the private CA: even if an attacker faked the IP or name, they cannot present a certificate signed by YOUR Ionity root CA, so trusted-HTTPS clients refuse the connection and the padlock breaks. Once the CA is installed, every byte is TLS 1.2/1.3 encrypted end-to-end, so a snooper on the Wi-Fi sees only ciphertext. Best posture: install the root CA, use HTTPS (not plain HTTP), and pair devices.'
+  },
+  {
+    q: 'friendly domain ionity wifi storage host dns name masked cannot resolve hosts file',
+    t: 'The ionity.wifi.storage friendly name',
+    a: 'ionity.wifi.storage is a masked local name — it is NOT a public domain and .storage is a real TLD, so it will not resolve on its own. Make it work per device with: Connect & Setup → “Add friendly domain (hosts file)”, which runs a ready-made script mapping the name to this host’s LAN IP. Zero-config alternatives that always work: the direct LAN IP and https://ionity.local (mDNS). The friendly name is cosmetic masking of the IP; the real security comes from the private CA + HTTPS + pairing, not from the name.'
   }
 ];
 

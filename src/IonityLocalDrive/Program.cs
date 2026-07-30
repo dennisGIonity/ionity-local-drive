@@ -25,6 +25,21 @@ if (deepLink is not null)
     // No host yet: fall through and start one, then open the link once listening.
 }
 
+// Single-instance guard: a second launch would land on a fallback port with its own
+// storage view — devices would see stale/missing files. Hand off to the running host.
+if (deepLink is null && Environment.GetEnvironmentVariable("IONITY_ALLOW_MULTIPLE") != "1")
+{
+    var existingPort = new[] { cfg.HttpPort, cfg.HttpFallbackPort, 9080 }
+        .FirstOrDefault(p => ProtocolService.IsHostRunning(p).GetAwaiter().GetResult(), 0);
+    if (existingPort != 0)
+    {
+        Console.WriteLine("Ionity Local Drive is already running on this machine — opening it instead.");
+        Console.WriteLine("(Set IONITY_ALLOW_MULTIPLE=1 to intentionally run a second instance.)");
+        ProtocolService.OpenInBrowser(ProtocolService.ToLocalUrl("ionity://", existingPort));
+        return;
+    }
+}
+
 var cert = CertificateService.GetOrCreate(cfg, out var caPath);
 
 var httpsPort = FirstFreePort(cfg.HttpsPort, cfg.HttpsFallbackPort, 9443);
@@ -52,7 +67,8 @@ builder.WebHost.ConfigureKestrel(k =>
     k.Listen(IPAddress.Any, httpsPort, lo =>
     {
         lo.Protocols = HttpProtocols.Http1AndHttp2;
-        lo.UseHttps(cert);
+        // Selector re-reads on every handshake — renewed certificates apply instantly.
+        lo.UseHttps(h => h.ServerCertificateSelector = (_, _) => CertificateService.Current ?? cert);
     });
 });
 
@@ -73,6 +89,8 @@ builder.Services.AddSingleton<PasteZoneService>();
 builder.Services.AddSingleton<AiService>();
 builder.Services.AddSingleton<SecurityService>();
 builder.Services.AddSingleton<IntrusionGuardService>();
+builder.Services.AddSingleton<CertificateMonitorService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<CertificateMonitorService>());
 builder.Services.AddSingleton<PairingService>();
 builder.Services.AddHostedService<TrayIconService>();
 builder.Services.AddHostedService<ConsoleDashboardService>();
@@ -154,6 +172,7 @@ app.Use(async (ctx, next) =>
         path.StartsWithSegments("/api/auth") ||
         path.StartsWithSegments("/api/pair") ||
         path == "/api/system/ca.crt" ||
+        path == "/api/system/ca.mobileconfig" ||
         path == "/api/system/bootstrap" ||
         path == "/api/system/setup/windows" ||
         path == "/api/system/setup/linux" ||
