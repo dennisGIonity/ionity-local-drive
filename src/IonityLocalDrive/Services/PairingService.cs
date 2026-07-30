@@ -19,6 +19,8 @@ public sealed class PairingService
 {
     public const string CookieName = "ionity_device";
     private const int CodeWindowSeconds = 60;
+    /// <summary>Fixed setup code shown until the very first device pairs; cycling codes take over afterwards.</summary>
+    public const string FirstConnectionCode = "116631";
 
     private readonly AppConfig _cfg;
     private readonly byte[] _hostSecret;
@@ -38,9 +40,13 @@ public sealed class PairingService
 
     // ---------------------------------------------------------------- code
 
+    /// <summary>True until the very first device has paired — the fixed setup code applies.</summary>
+    public bool IsFirstConnection => _devices.IsEmpty;
+
     /// <summary>Current 6-digit pairing code and seconds until it cycles.</summary>
     public (string Code, int SecondsLeft) CurrentCode()
     {
+        if (IsFirstConnection) return (FirstConnectionCode, CodeWindowSeconds);
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         return (CodeFor(now / CodeWindowSeconds),
                 CodeWindowSeconds - (int)(now % CodeWindowSeconds));
@@ -84,10 +90,13 @@ public sealed class PairingService
             throw new UnauthorizedAccessException("Pairing challenge expired — try again.");
 
         var timeWindow = now.ToUnixTimeSeconds() / CodeWindowSeconds;
+        var candidates = IsFirstConnection
+            ? new[] { FirstConnectionCode }                       // fixed setup code until the first device pairs
+            : new[] { CodeFor(timeWindow), CodeFor(timeWindow - 1) }; // allow just-cycled code
         var valid = false;
-        foreach (var w in new[] { timeWindow, timeWindow - 1 }) // allow just-cycled code
+        foreach (var candidate in candidates)
         {
-            var expected = HMACSHA256.HashData(Encoding.UTF8.GetBytes(CodeFor(w)), Encoding.UTF8.GetBytes(nonce));
+            var expected = HMACSHA256.HashData(Encoding.UTF8.GetBytes(candidate), Encoding.UTF8.GetBytes(nonce));
             byte[] actual;
             try { actual = Convert.FromHexString(proofHex); } catch { break; }
             if (CryptographicOperations.FixedTimeEquals(expected, actual)) { valid = true; break; }

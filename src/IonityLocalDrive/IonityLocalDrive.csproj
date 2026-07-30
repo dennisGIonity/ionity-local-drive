@@ -9,7 +9,7 @@
     <Product>Ionity Local Drive</Product>
     <Company>Ionity Global (Pty) Ltd</Company>
     <Copyright>© Ionity Global (Pty) Ltd</Copyright>
-    <Version>1.2.0</Version>
+    <Version>1.2.1</Version>
     <InvariantGlobalization>true</InvariantGlobalization>
     <PublishSingleFile Condition="'$(Configuration)'=='Release'">true</PublishSingleFile>
     <SelfContained Condition="'$(Configuration)'=='Release'">true</SelfContained>

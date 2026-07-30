@@ -68,6 +68,7 @@ builder.Services.AddSingleton<PasteZoneService>();
 builder.Services.AddSingleton<AiService>();
 builder.Services.AddSingleton<SecurityService>();
 builder.Services.AddSingleton<PairingService>();
+builder.Services.AddHostedService<TrayIconService>();
 builder.Services.AddSingleton<VaultService>();
 builder.Services.AddSingleton<UpdateService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<UpdateService>());
@@ -172,8 +173,13 @@ ProtocolService.RegisterWindows(app.Services.GetRequiredService<ILoggerFactory>(
 if (deepLink is not null)
     app.Lifetime.ApplicationStarted.Register(() =>
         ProtocolService.OpenInBrowser(ProtocolService.ToLocalUrl(deepLink, httpPort)));
-var pairingBanner = app.Services.GetRequiredService<PairingService>().CurrentCode();
-Console.WriteLine($"  PAIRING CODE     : {pairingBanner.Code}   (cycles every 60 s — live code & QR on the host's Connect & Setup tab)");
+var pairingBanner = app.Services.GetRequiredService<PairingService>();
+var (bannerCode, _) = pairingBanner.CurrentCode();
+Console.ForegroundColor = ConsoleColor.Cyan;
+Console.WriteLine(pairingBanner.IsFirstConnection
+    ? $"  SETUP CODE       : {bannerCode[..3]} {bannerCode[3..]}   (first connection — after the first device pairs, codes cycle every 60 s)"
+    : $"  PAIRING CODE     : {bannerCode[..3]} {bannerCode[3..]}   (cycles every 60 s — live code & QR on the host's Connect & Setup tab)");
+Console.ResetColor();
 Console.WriteLine();
 var firewallLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Firewall");
 var firewallReady = FirewallService.EnsureWindowsRules(httpPort, httpsPort, firewallLogger);
