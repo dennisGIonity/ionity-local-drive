@@ -1,0 +1,23 @@
+{
+  "name": "Ionity Local Drive",
+  "short_name": "Ionity Drive",
+  "description": "Your Wi-Fi share drive, PasteZone and AI file hub by Ionity Global.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0a0e1a",
+  "theme_color": "#0a0e1a",
+  "icons": [
+    { "src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ],
+  "share_target": {
+    "action": "/api/paste/file",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "files": [{ "name": "files", "accept": ["*/*"] }]
+    }
+  }
+}

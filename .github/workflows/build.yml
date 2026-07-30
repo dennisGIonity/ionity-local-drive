@@ -1,0 +1,31 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build src/IonityLocalDrive/IonityLocalDrive.csproj -c Release
+
+      - name: Package (win exe + linux sh)
+        run: bash build/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ionity-local-drive
+          path: |
+            dist/IonityLocalDrive-win-x64.exe
+            dist/ionity-local-drive-linux-x64.sh
+          retention-days: 30

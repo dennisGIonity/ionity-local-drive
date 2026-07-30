@@ -1,0 +1,16 @@
+# Build artifacts
+bin/
+obj/
+dist/
+publish/
+*.user
+
+# Runtime data (never commit user files)
+IonityDrive/
+ionity-data/
+*.pfx
+*.log
+
+# OS
+Thumbs.db
+.DS_Store

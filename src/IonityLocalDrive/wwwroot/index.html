@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07080D">
+<title>Ionity Local Drive</title>
+<meta name="description" content="Ionity Local Drive — your Wi-Fi share drive, PasteZone and AI file hub. By Ionity Global (Pty) Ltd.">
+<link rel="icon" href="/assets/favicon.ico">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+
+  <header id="topbar">
+    <button id="menuBtn" class="icon-btn" data-ic="menu" title="Menu"></button>
+    <img src="/assets/ionity-logo-transparent.png" alt="Ionity" id="logo">
+    <div id="brand"><span>IONITY</span>&nbsp;LOCAL&nbsp;DRIVE</div>
+    <div id="searchWrap">
+      <input id="searchBox" type="search" placeholder="Search names & content — fuzzy too (try 'invce')" autocomplete="off">
+      <button id="searchBtn" class="icon-btn" data-ic="search" title="Search"></button>
+    </div>
+    <div id="connBadge" title="Live connection"></div>
+  </header>
+
+  <nav id="sidebar">
+    <button class="nav-item active" data-view="files" data-path="" data-ic="drive">Drive</button>
+    <button class="nav-item" data-view="files" data-path="Shared" data-ic="folderShared">Shared</button>
+    <button class="nav-item" data-view="paste" data-ic="paste">PasteZone</button>
+    <button class="nav-item" data-view="ai" data-ic="ai">AI Tools</button>
+    <button class="nav-item" data-view="sync" data-ic="sync">Sync</button>
+    <button class="nav-item" data-view="setup" data-ic="setup">Connect &amp; Setup</button>
+    <div id="statsBox" class="muted"></div>
+  </nav>
+
+  <main id="main">
+
+    <!-- ============ FILES VIEW ============ -->
+    <section id="view-files" class="view">
+      <div id="toolbar">
+        <div id="crumbs"></div>
+        <div class="spacer"></div>
+        <button class="tbtn" id="btnUpload" data-ic="upload" title="Upload files (or drag & drop)"><span class="label">Upload</span></button>
+        <button class="tbtn" id="btnNewFolder" data-ic="newFolder" title="New folder"><span class="label">Folder</span></button>
+        <button class="tbtn" id="btnNewFile" data-ic="note" title="New text note"><span class="label">Note</span></button>
+        <button class="tbtn" id="btnCut" data-ic="cut" title="Cut (Ctrl+X)"><span class="label">Cut</span></button>
+        <button class="tbtn" id="btnCopy" data-ic="copy" title="Copy (Ctrl+C)"><span class="label">Copy</span></button>
+        <button class="tbtn" id="btnPaste" data-ic="pasteAction" title="Paste (Ctrl+V)" disabled><span class="label">Paste</span></button>
+        <button class="tbtn" id="btnRename" data-ic="rename" title="Rename (F2)"><span class="label">Rename</span></button>
+        <button class="tbtn danger" id="btnDelete" data-ic="del" title="Delete (Del)"><span class="label">Delete</span></button>
+        <button class="tbtn" id="btnDownload" data-ic="download" title="Download selection (zips folders)"><span class="label">Download</span></button>
+        <button class="tbtn" id="btnRefresh" data-ic="refresh" title="Refresh (F5)"></button>
+        <button class="tbtn" id="btnViewMode" data-ic="grid" title="Toggle grid/list"></button>
+      </div>
+      <div id="dropHint">Drop files to upload</div>
+      <div id="fileList" tabindex="0"></div>
+      <div id="statusBar"><span id="selInfo"></span><span class="spacer"></span><span id="dirInfo"></span></div>
+      <input type="file" id="filePicker" multiple hidden>
+    </section>
+
+    <!-- ============ PASTEZONE VIEW ============ -->
+    <section id="view-paste" class="view" hidden>
+      <h2><span data-ic="paste"></span>PasteZone <span class="muted small">— shared clipboard for every device on this Wi-Fi</span></h2>
+      <div id="pasteInput">
+        <textarea id="pasteText" placeholder="Type or paste anything here (Ctrl+V pastes text AND files/screenshots)…"></textarea>
+        <div class="row">
+          <button class="tbtn primary" id="pasteSendText" data-ic="send">Send text</button>
+          <button class="tbtn" id="pasteSendFile" data-ic="upload">Send files…</button>
+          <span class="muted small">or drag &amp; drop files anywhere on this page</span>
+        </div>
+      </div>
+      <div id="pasteItems"></div>
+      <input type="file" id="pastePicker" multiple hidden>
+    </section>
+
+    <!-- ============ AI VIEW ============ -->
+    <section id="view-ai" class="view" hidden>
+      <h2><span data-ic="ai"></span>AI Tools</h2>
+      <div class="ai-grid">
+        <div class="card">
+          <h3><span data-ic="dup"></span>Duplicate finder</h3>
+          <p class="muted small">Finds byte-identical files (SHA-256) so you can reclaim space.</p>
+          <button class="tbtn primary" id="aiDupBtn">Scan current folder</button>
+          <div id="aiDupOut" class="ai-out"></div>
+        </div>
+        <div class="card">
+          <h3><span data-ic="tag"></span>Smart tags</h3>
+          <p class="muted small">Auto-classifies files: finance, screenshots, stale, sensitive, huge…</p>
+          <button class="tbtn primary" id="aiTagBtn">Tag current folder</button>
+          <div id="aiTagOut" class="ai-out"></div>
+        </div>
+        <div class="card">
+          <h3><span data-ic="chart"></span>Storage insights</h3>
+          <p class="muted small">What's eating your drive — by type, largest and stale files.</p>
+          <button class="tbtn primary" id="aiInsightBtn">Analyze drive</button>
+          <div id="aiInsightOut" class="ai-out"></div>
+        </div>
+        <div class="card wide">
+          <h3><span data-ic="chat"></span>Ask AI about your files</h3>
+          <p class="muted small" id="aiLlmStatus">Checking AI endpoint…</p>
+          <div class="row">
+            <input id="aiQuestion" type="text" placeholder="e.g. Which of these files look like invoices?">
+            <button class="tbtn primary" id="aiAskBtn" data-ic="send">Ask</button>
+          </div>
+          <div id="aiAskOut" class="ai-out"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ SYNC VIEW ============ -->
+    <section id="view-sync" class="view" hidden>
+      <h2><span data-ic="sync"></span>Sync</h2>
+      <div class="ai-grid">
+        <div class="card wide">
+          <h3><span data-ic="folderShared"></span>Folder Sync <span class="muted small">(browser ↔ drive, delta only)</span></h3>
+          <p class="muted small">Pick a folder on <i>this device</i>; only new/changed files are transferred — both directions. Works in Chrome/Edge (desktop &amp; Android).</p>
+          <div class="row">
+            <button class="tbtn primary" id="syncPickBtn" data-ic="open">Choose local folder…</button>
+            <span id="syncFolderName" class="mono small muted"></span>
+          </div>
+          <div class="row">
+            <label class="small"><input type="checkbox" id="syncUp" checked> Upload new/changed local files</label>
+            <label class="small"><input type="checkbox" id="syncDown" checked> Download new/changed drive files</label>
+            <span class="small muted">Drive folder:</span><span id="syncRemote" class="mono small">Shared</span>
+          </div>
+          <div class="row">
+            <button class="tbtn warm" id="syncRunBtn" data-ic="sync" disabled>Sync now</button>
+            <span id="syncSummary" class="small muted"></span>
+          </div>
+          <div id="syncLog" class="sync-log" hidden></div>
+        </div>
+        <div class="card">
+          <h3><span data-ic="drive"></span>Mount as a network drive (WebDAV)</h3>
+          <p class="muted small">The drive is served over WebDAV at <span class="mono" id="davUrl">/dav</span> — open it like a normal disk:</p>
+          <p class="small"><b>Windows</b>: Explorer → Map network drive → <span class="mono small" id="davWin"></span><br>
+          <b>Linux</b>: Files → Other Locations → <span class="mono small" id="davLinux"></span><br>
+          <b>Android</b>: CX / Solid / Material Files → WebDAV</p>
+        </div>
+        <div class="card">
+          <h3><span data-ic="shield"></span>Replica redundancy</h3>
+          <p class="muted small" id="replicaInfo">Every change is mirrored to a second disk when <span class="mono">ReplicaRoot</span> is set in <span class="mono">ionity.config.json</span> — plus a self-healing full sync every 15 min.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ SETUP VIEW ============ -->
+    <section id="view-setup" class="view" hidden>
+      <h2><span data-ic="setup"></span>Connect &amp; Setup</h2>
+      <div class="ai-grid">
+        <div class="card">
+          <h3><span data-ic="qr"></span>Scan to open</h3>
+          <div id="qrcode"></div>
+          <p class="muted small">Point any phone camera on the same Wi-Fi. Then browser menu → <b>Add to Home screen</b> to install as an app (Android/iOS).</p>
+        </div>
+        <div class="card">
+          <h3><span data-ic="globe"></span>Addresses</h3>
+          <div id="addrList" class="mono small"></div>
+        </div>
+        <div class="card">
+          <h3><span data-ic="shield"></span>Trust the certificate</h3>
+          <p class="muted small">Download the Ionity root CA once per device to get the green-lock HTTPS.</p>
+          <a class="tbtn primary" href="/api/system/ca.crt" download data-ic="download">Download ionity-root-ca.crt</a>
+          <p class="muted small">Windows: double-click → Install → “Trusted Root Certification Authorities”.<br>
+             Android: Settings → Security → Install a certificate → CA certificate.<br>
+             Linux: copy to /usr/local/share/ca-certificates &amp; run update-ca-certificates.</p>
+        </div>
+        <div class="card wide">
+          <h3><span data-ic="home"></span>Use the friendly name <span class="mono" id="domainLabel">ionity.local.home</span></h3>
+          <p class="muted small">The <b>ionity.local</b> address works automatically (mDNS). For the friendly domain, add one hosts-file line per device — ready-made scripts:</p>
+          <div class="row">
+            <a class="tbtn" href="/api/system/setup/windows" download="ionity-setup.ps1" data-ic="download">Windows script (.ps1)</a>
+            <a class="tbtn" href="/api/system/setup/linux" download="ionity-setup.sh" data-ic="download">Linux script (.sh)</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- context menu -->
+  <div id="ctxMenu" hidden></div>
+
+  <!-- preview overlay -->
+  <div id="preview" hidden>
+    <div id="previewBar">
+      <span id="previewName"></span>
+      <span class="spacer"></span>
+      <a id="previewDl" class="tbtn" download data-ic="download">Download</a>
+      <button class="tbtn" id="previewClose" data-ic="close">Close</button>
+    </div>
+    <div id="previewBody"></div>
+  </div>
+
+  <!-- modal -->
+  <div id="modal" hidden>
+    <div id="modalBox">
+      <h3 id="modalTitle"></h3>
+      <input id="modalInput" type="text">
+      <textarea id="modalArea" hidden></textarea>
+      <div class="row right">
+        <button class="tbtn" id="modalCancel">Cancel</button>
+        <button class="tbtn primary" id="modalOk">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toasts"></div>
+</div>
+
+<script src="/icons.js"></script>
+<script src="/lib-qrcode.min.js"></script>
+<script src="/lib-marked.min.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
