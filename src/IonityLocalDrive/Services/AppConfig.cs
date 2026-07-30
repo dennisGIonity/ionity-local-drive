@@ -35,7 +35,8 @@ public sealed class AppConfig
     public string? PinHash { get; set; }
     public string[] AllowedPwaOrigins { get; set; } =
     [
-        "https://ionity-global-pty-ltd.github.io"
+        "https://ionity-global-pty-ltd.github.io",
+        "https://refactored-adventure-kmrnvyq.pages.github.io"
     ];
 
     [JsonIgnore] public string BaseDir { get; private set; } = "";
