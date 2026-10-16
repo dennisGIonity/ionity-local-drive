@@ -95,6 +95,7 @@ builder.Services.AddSingleton<PairingService>();
 builder.Services.AddHostedService<TrayIconService>();
 builder.Services.AddHostedService<ConsoleDashboardService>();
 builder.Services.AddSingleton<VaultService>();
+builder.Services.AddGateFlameFleetBridge();
 builder.Services.AddSingleton<UpdateService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<UpdateService>());
 builder.Services.AddHostedService<MdnsService>();
@@ -118,6 +119,9 @@ app.Use(async (ctx, next) =>
     }
     await next();
     // Count API/dav security misses so scanners and brute-forcers get banned.
+    // /gateflame is exempt: the fleet dashboard rate-limits its own logins, and
+    // a box posting with a stale token must not get a whole LAN address banned.
+    if (GateFlameFleetApi.IsFleetPath(ctx.Request.Path)) return;
     if (ctx.Response.StatusCode is 401 or 403 ||
         (ctx.Response.StatusCode == 404 &&
          (ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/dav"))))
@@ -217,6 +221,7 @@ app.MapPairApi();
 app.MapVaultApi();
 app.MapSyncApi();
 app.MapDav();
+app.MapGateFlameFleetApi();
 
 PrintBanner(cfg, httpsPort, httpPort);
 logBuffer.SetReport(BuildReport(cfg, httpsPort, httpPort));
@@ -270,6 +275,7 @@ static List<string> BuildReport(AppConfig cfg, int httpsPort, int httpPort)
     if (primary != null)
         report.Add($"PHONE SETUP QR   : {HttpUrl(primary.ToString())}/api/system/bootstrap");
     report.AddRange(ips.Select(ip => $"Direct           : {HttpsUrl(ip.ToString())}  |  {HttpUrl(ip.ToString())}"));
+    report.Add($"Gate^Flame fleet : {HttpsUrl(cfg.MdnsName + ".local")}/gateflame/   (bridge to {cfg.GateFlameFleetUrl})");
     report.Add($"Storage root     : {cfg.StorageRoot}");
     report.Add($"Replica          : {(string.IsNullOrWhiteSpace(cfg.ReplicaRoot) ? "off (set ReplicaRoot in ionity.config.json)" : cfg.ReplicaRoot)}");
     report.Add($"AI endpoint      : {(string.IsNullOrWhiteSpace(cfg.AiEndpoint) ? "offline features only (set AiEndpoint for Ask-AI)" : cfg.AiEndpoint)}");

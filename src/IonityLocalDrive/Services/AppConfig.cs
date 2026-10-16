@@ -35,6 +35,11 @@ public sealed class AppConfig
     // Optional connection PIN. Only a salted PBKDF2 hash is persisted.
     public string? PinSalt { get; set; }
     public string? PinHash { get; set; }
+
+    /// <summary>Gate^Flame fleet dashboard served at /gateflame/ by the reverse-proxy
+    /// bridge in Api/GateFlameFleetApi.cs. The fleet (Gate^Flame repo, fleet/app.py)
+    /// holds its own secrets; nothing Gate^Flame-specific is stored here.</summary>
+    public string GateFlameFleetUrl { get; set; } = "http://127.0.0.1:8091";
     /// <summary>SSH-style Wi-Fi pairing: devices join by scanning the cycling code. No certificates needed.</summary>
     public bool RequirePairing { get; set; } = true;
     public string[] AllowedPwaOrigins { get; set; } =
