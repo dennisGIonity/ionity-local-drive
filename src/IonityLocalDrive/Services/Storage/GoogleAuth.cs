@@ -147,7 +147,8 @@ public sealed class GoogleAuth
               One-time setup (about 3 minutes):
                 1. https://console.cloud.google.com → create/select a project.
                 2. APIs & Services → Library → enable "Google Drive API".
-                3. APIs & Services → OAuth consent screen → External → add yourself as a test user.
+                3. APIs & Services → OAuth consent screen → External, then set it to "In production"
+                   (in "Testing" Google expires the sign-in after 7 days).
                 4. Credentials → Create credentials → OAuth client ID → Application type "Desktop app".
                 5. Download the JSON and save it as the path above
                    (or set "GoogleDrive": {"ClientSecretPath": "..."} in ionity.config.json,

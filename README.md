@@ -97,6 +97,9 @@ folder to every device on the Wi-Fi.
 1. In [Google Cloud Console](https://console.cloud.google.com): create a project, enable the
    **Google Drive API**, set up the OAuth consent screen (External, add yourself as a test user)
    and create an **OAuth client ID** of type **Desktop app**. Download its JSON.
+   Then set the consent screen's publishing status to **In production** — while it stays in
+   "Testing", Google expires the sign-in after 7 days and the drive stops until you log in again.
+   (Google shows an "unverified app" warning on sign-in; choose *Advanced → Continue*.)
 2. Save the JSON as `ionity-data/google-oauth-client.json` next to the program — or keep it in
    `E:\.claude\_vault\` and point `GoogleDrive.ClientSecretPath` at it.
 3. Run `IonityLocalDrive --google-login` and sign in with the Google account that owns (or has
