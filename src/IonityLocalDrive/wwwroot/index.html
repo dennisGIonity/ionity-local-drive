@@ -338,9 +338,36 @@
             <b>Why this is safe from DNS spoofing/snooping:</b> the name resolves only on your own Wi-Fi (mDNS multicast or a local hosts entry) — no query ever reaches an ISP or public resolver, so there is nothing to intercept and DoH/DoT/DNSSEC don't apply. Even a faked IP or name can't present a certificate signed by <b>your</b> Ionity root CA, so a trusted-HTTPS device refuses the connection. With the CA installed, every byte is TLS-encrypted end-to-end.
           </p>
         </div>
-        <div class="card wide">
-          <h3><span data-ic="drive"></span>Actual host storage location</h3>
-          <p class="muted small">This is the real folder on the computer/Raspberry Pi running Ionity Local Drive. Browser downloads go to each device's normal Downloads folder.</p>
+        <div class="card wide" id="storageCard">
+          <h3><span data-ic="drive"></span>Storage location</h3>
+          <p class="muted small">Choose where the drive's files live. Both stay set up; switching only changes which one every device sees — nothing is copied or deleted.</p>
+          <div class="storage-choice">
+            <button class="storage-opt" id="storageOptCloud" data-mode="GoogleDrive">
+              <b>☁ Cloud folder</b><span>Google Drive folder, read and written live. Nothing kept on the host.</span>
+            </button>
+            <button class="storage-opt" id="storageOptLocal" data-mode="Local">
+              <b>🖴 Local folder</b><span>A folder on the host's own disk. Works with no internet.</span>
+            </button>
+          </div>
+          <div class="storage-panel" id="storageCloudPanel">
+            <label class="small muted" for="storageFolderInput">Google Drive folder (link or id)</label>
+            <input id="storageFolderInput" class="storage-input" type="text" spellcheck="false">
+            <p class="small" id="storageGoogleStatus"></p>
+            <div class="row">
+              <label class="tbtn" id="storageClientBtn" data-ic="upload">Upload Google client JSON<input type="file" id="storageClientFile" accept=".json,application/json" hidden></label>
+              <button class="tbtn" id="storageLoginBtn" data-ic="open">Sign in to Google</button>
+              <button class="tbtn primary" id="storageUseCloudBtn" data-ic="drive">Use cloud folder</button>
+            </div>
+          </div>
+          <div class="storage-panel" id="storageLocalPanel">
+            <label class="small muted" for="storageLocalInput">Folder on the host</label>
+            <input id="storageLocalInput" class="storage-input" type="text" spellcheck="false">
+            <div class="row">
+              <button class="tbtn primary" id="storageUseLocalBtn" data-ic="drive">Use local folder</button>
+            </div>
+          </div>
+          <p class="small muted" id="storageHostNote" hidden>Switching storage and Google sign-in are done on the host computer itself (open the app there).</p>
+          <p class="small muted" style="margin-top:10px">Active now:</p>
           <div class="row"><code id="storagePath" class="storage-path"></code>
             <button class="tbtn" id="copyStorageBtn" data-ic="copy">Copy path</button>
             <button class="tbtn" id="openStorageBtn" data-ic="open">Open on host</button>

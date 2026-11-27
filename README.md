@@ -18,11 +18,17 @@ Wi-Fi network, reachable at **`https://ionity.wifi-drive`** (or `https://ionity.
 or the LAN IP directly). Every phone, tablet and laptop opens the same beautiful web app —
 installable as a **PWA on Android/iOS**.
 
-Since v1.6 the drive **runs from a Google Drive folder** by default: the host reads and writes
-that folder directly through the Drive API. Nothing is copied or synced to the host machine —
-what is in the Drive folder is exactly what every device sees, and you decide what goes in or
-out by managing the folder yourself (in Google Drive or through the app). Set
-`"StorageMode": "Local"` to keep files on the host's own disk instead.
+Since v1.6 the drive can run from **either of two storage locations**, switchable at any time
+from **Connect & Setup → Storage location** (on the host) without a restart:
+
+| | |
+|---|---|
+| ☁ **Cloud folder** | A Google Drive folder, read and written directly through the Drive API. Nothing is copied or synced to the host — what is in the folder is exactly what every device sees, and you decide what goes in or out (in Google Drive or through the app). |
+| 🖴 **Local folder** | A folder on the host's own disk (the classic mode). Works with no internet. |
+
+Both stay configured; switching only changes which one is active — nothing is moved, copied or
+deleted. If the cloud folder is selected but the host isn't signed in to Google (or the folder
+can't be opened), the drive starts on the local folder and says so.
 
 ## Features
 
@@ -86,13 +92,14 @@ and Connect & Setup page show the selected fallback ports.
 For **`https://ionity.wifi-drive`**, run the one-line hosts script from the app's
 **Connect & Setup** tab (Windows `.ps1` / Linux `.sh`), and trust the CA from the same page.
 
-## Google Drive storage (default)
+## Cloud folder (Google Drive)
 
-The drive's files live in one Google Drive folder — by default **Offline_Server**
-(`1FPglU6NBZIm-KKR-Nal_mx5owEMXV-1C`). The host signs in to Google once and then serves that
-folder to every device on the Wi-Fi.
+The cloud option uses one Google Drive folder — by default **Offline_Server**
+(`1FPglU6NBZIm-KKR-Nal_mx5owEMXV-1C`); paste any other folder link in the Storage location card.
+The host signs in to Google once and then serves that folder to every device on the Wi-Fi.
 
-**One-time setup on the host**
+**One-time setup on the host** — easiest in the app: Connect & Setup → Storage location →
+*Upload Google client JSON* → *Sign in to Google* → *Use cloud folder*. Or from the console:
 
 1. In [Google Cloud Console](https://console.cloud.google.com): create a project, enable the
    **Google Drive API**, set up the OAuth consent screen (External, add yourself as a test user)
@@ -133,7 +140,7 @@ on a Workspace **shared drive**. For a personal Gmail folder use the sign-in abo
 {
   "Domain": "ionity.wifi-drive",
   "HttpsPort": 443,            // auto-falls back to 8443 → 9443
-  "StorageMode": "GoogleDrive", // or "Local"
+  "StorageMode": "GoogleDrive", // active location: "GoogleDrive" (cloud) or "Local"
   "GoogleDrive": {
     "FolderId": "1FPglU6NBZIm-KKR-Nal_mx5owEMXV-1C", // the id in the folder's Drive URL
     "ClientSecretPath": "E:/.claude/_vault/ionity-drive-oauth-client.json", // only for --google-login
@@ -148,8 +155,8 @@ on a Workspace **shared drive**. For a personal Gmail folder use the sign-in abo
 }
 ```
 
-Existing installs pick up the new keys automatically on first start (and switch to Google Drive
-mode); set `"StorageMode": "Local"` to keep the old behaviour.
+Existing installs pick up the new keys automatically on first start. Until the host is signed in
+to Google they keep running from the local folder.
 
 ## Build from source
 
@@ -169,7 +176,7 @@ Raspberry Pi 5 uses `ionity-local-drive-linux-arm64.sh`.
 ## Architecture
 
 - **ASP.NET Core (net10.0)** minimal API, single self-contained file, web UI embedded in the binary
-- `Services/Storage/` — storage backends behind one interface: `GoogleDriveBackend` (Drive API v3, resumable uploads, path↔id cache, change feed) and `LocalStorageBackend`; `GoogleAuth` (OAuth installed-app sign-in with PKCE, or service account)
+- `Services/Storage/` — `StorageManager` (switches the active location live via `SwitchableStorage`) and the backends behind one interface: `GoogleDriveBackend` (Drive API v3, resumable uploads, path↔id cache, change feed) and `LocalStorageBackend`; `GoogleAuth` (OAuth installed-app sign-in with PKCE, or service account)
 - `Services/` — certificates, mDNS responder, safe path resolution, parallel search, paste zone, replica mirroring, AI
 - `Api/` — files, paste, AI, sync manifest, WebDAV (class-1), system/setup
 - `wwwroot/` — dependency-light vanilla SPA in the Ionity Global design system, unique SVG icon set, bundled fonts & viewers (works with zero internet)

@@ -1120,6 +1120,8 @@ async function loadSetup() {
   $('#oneClickWindowsInstaller').href = isRemotePwa ? apiUrl('/api/system/app/install/windows') : httpUrl(primary) + '/api/system/app/install/windows';
   $('#storagePath').textContent = info.storageRoot;
   $('#openStorageBtn').hidden = !info.isHost && location.hostname !== 'localhost';
+  storageUi.isHost = !!info.isHost;
+  await refreshStorage();
   $('#networkReadiness').innerHTML = info.firewallReady
     ? `<b style="color:var(--good)">LAN address: ${esc(primary)}</b><br>HTTP bootstrap: ${esc(bootstrap)}`
     : `<b style="color:var(--orange)">Host app is not elevated.</b><br>Run the Windows setup script as Administrator once to open Firewall ports ${info.httpPort}/${info.httpsPort}/5353.`;
@@ -1128,6 +1130,79 @@ async function loadSetup() {
   refreshPairPanel();
   refreshDeviceList();
 }
+
+// ---- Storage location: cloud folder (Google Drive) or local folder ----
+const storageUi = { isHost: false, selected: null, status: null, poll: null };
+
+async function refreshStorage() {
+  let st;
+  try { st = await api.get('/api/system/storage'); } catch { return; }
+  storageUi.status = st;
+  if (!storageUi.selected) storageUi.selected = st.mode;
+  $('#storagePath').textContent = st.active;
+  $('#storageOptCloud').classList.toggle('active', st.mode === 'GoogleDrive');
+  $('#storageOptLocal').classList.toggle('active', st.mode === 'Local');
+  $('#storageOptCloud').classList.toggle('selected', storageUi.selected === 'GoogleDrive');
+  $('#storageOptLocal').classList.toggle('selected', storageUi.selected === 'Local');
+  $('#storageCloudPanel').hidden = storageUi.selected !== 'GoogleDrive';
+  $('#storageLocalPanel').hidden = storageUi.selected !== 'Local';
+  const folderInput = $('#storageFolderInput'), localInput = $('#storageLocalInput');
+  if (document.activeElement !== folderInput && !folderInput.dataset.edited) folderInput.value = st.cloud.url;
+  if (document.activeElement !== localInput && !localInput.dataset.edited) localInput.value = st.local.path;
+  const c = st.cloud;
+  $('#storageGoogleStatus').innerHTML =
+    c.signedIn ? `<b style="color:var(--good)">Signed in</b> · ${esc(c.account)}`
+    : c.loginInProgress ? '<b style="color:var(--orange)">Waiting for Google sign-in in the browser…</b>'
+    : c.clientConfigured ? 'Not signed in yet — click <b>Sign in to Google</b> and use the account that owns or can edit the folder.'
+    : 'Step 1: upload the Google OAuth client file (Google Cloud → Credentials → OAuth client ID → <i>Desktop app</i> → Download JSON). Step 2: sign in.';
+  if (c.loginMessage && !c.signedIn) $('#storageGoogleStatus').innerHTML += `<br><span class="muted">${esc(c.loginMessage)}</span>`;
+  const host = storageUi.isHost || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  $('#storageHostNote').hidden = host;
+  for (const id of ['#storageClientBtn', '#storageLoginBtn', '#storageUseCloudBtn', '#storageUseLocalBtn', '#storageFolderInput', '#storageLocalInput'])
+    $(id).toggleAttribute('disabled', !host);
+  $('#storageClientFile').disabled = !host;
+  $('#storageLoginBtn').hidden = c.signedIn && !c.loginInProgress;
+  $('#storageUseCloudBtn').disabled = !host || !c.signedIn;
+  if (c.loginInProgress && !storageUi.poll) storageUi.poll = setInterval(refreshStorage, 2000);
+  if (!c.loginInProgress && storageUi.poll) { clearInterval(storageUi.poll); storageUi.poll = null; }
+}
+
+for (const opt of ['#storageOptCloud', '#storageOptLocal'])
+  $(opt).addEventListener('click', e => { storageUi.selected = e.currentTarget.dataset.mode; refreshStorage(); });
+for (const inp of ['#storageFolderInput', '#storageLocalInput'])
+  $(inp).addEventListener('input', e => { e.target.dataset.edited = '1'; });
+
+async function switchStorage(body, label) {
+  try {
+    const st = await api.post('/api/system/storage', body);
+    $('#storageFolderInput').dataset.edited = ''; $('#storageLocalInput').dataset.edited = '';
+    toast('Now using the ' + (st.note || label), 'ok');
+    await refreshStorage(); // every device (this one too) reloads its file list via the storage-changed event
+  } catch (e) { toast(e.message || 'Could not switch storage', 'err'); }
+}
+$('#storageUseCloudBtn').addEventListener('click', () =>
+  switchStorage({ mode: 'GoogleDrive', folder: $('#storageFolderInput').value.trim() }, 'cloud folder'));
+$('#storageUseLocalBtn').addEventListener('click', () =>
+  switchStorage({ mode: 'Local', localPath: $('#storageLocalInput').value.trim() }, 'local folder'));
+$('#storageLoginBtn').addEventListener('click', async () => {
+  try {
+    const r = await api.post('/api/system/storage/google-login', {});
+    window.open(r.url, '_blank', 'noopener');
+    await refreshStorage();
+  } catch (e) { toast(e.message || 'Could not start Google sign-in', 'err'); }
+});
+$('#storageClientFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append('file', f);
+  try {
+    const r = await netFetch('/api/system/storage/google-client', { method: 'POST', body: fd });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Upload failed');
+    toast('Google client saved — now sign in', 'ok');
+    await refreshStorage();
+  } catch (err) { toast(err.message, 'err'); }
+  e.target.value = '';
+});
 
 $('#copyStorageBtn').addEventListener('click', () =>
   navigator.clipboard.writeText($('#storagePath').textContent).then(() => toast('Storage path copied', 'ok')));
@@ -1448,6 +1523,7 @@ function connectEvents() {
   es.onmessage = ev => {
     try {
       const msg = JSON.parse(ev.data);
+      if (msg.type === 'storage-changed') { toast('Storage switched to the ' + (msg.payload.mode === 'GoogleDrive' ? 'cloud folder' : 'local folder')); if (state.view === 'files') { state.path = ''; loadDir(''); } }
       if (msg.type === 'fs-changed' && state.view === 'files' && !state.searchMode && msg.payload.dir === state.path) loadDir(state.path);
       if ((msg.type === 'paste-added' || msg.type === 'paste-removed') && state.view === 'paste') loadPaste();
       if (msg.type === 'paste-added' && state.view !== 'paste') toast('New item in PasteZone from ' + (msg.payload.device || 'a device'));

@@ -128,34 +128,58 @@ public sealed class GoogleAuth
     private static string B64Url(byte[] data) =>
         Convert.ToBase64String(data).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    /// <summary>
-    /// One-time interactive sign-in (installed-app flow with PKCE and a loopback redirect).
-    /// Saves a refresh token next to the other host secrets in ionity-data.
-    /// </summary>
+    public static string ClientSecretPath(AppConfig cfg) =>
+        string.IsNullOrWhiteSpace(cfg.GoogleDrive.ClientSecretPath)
+            ? Path.Combine(cfg.DataDir, "google-oauth-client.json")
+            : cfg.GoogleDrive.ClientSecretPath!;
+
+    public static string SetupHelp(string secretPath) => $$"""
+
+          Google Drive sign-in needs an OAuth client file, which was not found at:
+            {{secretPath}}
+
+          One-time setup (about 3 minutes):
+            1. https://console.cloud.google.com → create/select a project.
+            2. APIs & Services → Library → enable "Google Drive API".
+            3. APIs & Services → OAuth consent screen → External, then set it to "In production"
+               (in "Testing" Google expires the sign-in after 7 days).
+            4. Credentials → Create credentials → OAuth client ID → Application type "Desktop app".
+            5. Download the JSON and save it as the path above
+               (or upload it in the app: Connect & Setup → Storage location,
+                or set "GoogleDrive": {"ClientSecretPath": "..."} in ionity.config.json,
+                e.g. E:\.claude\_vault\ionity-drive-oauth-client.json).
+            6. Run:  IonityLocalDrive --google-login
+        """;
+
+    /// <summary>One-time interactive sign-in from the console (<c>--google-login</c>).</summary>
     public static async Task<bool> RunLoginAsync(AppConfig cfg, TextWriter output, CancellationToken ct)
     {
-        var secretPath = cfg.GoogleDrive.ClientSecretPath;
-        if (string.IsNullOrWhiteSpace(secretPath))
-            secretPath = Path.Combine(cfg.DataDir, "google-oauth-client.json");
+        var login = BeginLogin(cfg, output, ct);
+        if (login == null) return false;
+        output.WriteLine();
+        output.WriteLine("  Sign in to Google Drive in the browser window that just opened.");
+        output.WriteLine("  Use the Google account that owns (or can edit) the storage folder.");
+        output.WriteLine("  If no browser opened, paste this address into one on THIS machine:");
+        output.WriteLine();
+        output.WriteLine("  " + login.Value.Url);
+        output.WriteLine();
+        ProtocolService.OpenInBrowser(login.Value.Url);
+        return await login.Value.Completion;
+    }
+
+    /// <summary>
+    /// Starts the installed-app sign-in (PKCE + loopback redirect on 127.0.0.1). Returns the Google
+    /// address to open in a browser on this machine, and a task that completes once the user has
+    /// signed in (true) or it failed/timed out (false). Returns null when no OAuth client file exists.
+    /// The refresh token is saved next to the other host secrets in ionity-data.
+    /// </summary>
+    public static (string Url, Task<bool> Completion)? BeginLogin(AppConfig cfg, TextWriter output, CancellationToken ct)
+    {
+        var secretPath = ClientSecretPath(cfg);
         if (!File.Exists(secretPath))
         {
-            output.WriteLine($$"""
-
-              Google Drive sign-in needs an OAuth client file, which was not found at:
-                {{secretPath}}
-
-              One-time setup (about 3 minutes):
-                1. https://console.cloud.google.com → create/select a project.
-                2. APIs & Services → Library → enable "Google Drive API".
-                3. APIs & Services → OAuth consent screen → External, then set it to "In production"
-                   (in "Testing" Google expires the sign-in after 7 days).
-                4. Credentials → Create credentials → OAuth client ID → Application type "Desktop app".
-                5. Download the JSON and save it as the path above
-                   (or set "GoogleDrive": {"ClientSecretPath": "..."} in ionity.config.json,
-                    e.g. E:\.claude\_vault\ionity-drive-oauth-client.json).
-                6. Run:  IonityLocalDrive --google-login
-            """);
-            return false;
+            output.WriteLine(SetupHelp(secretPath));
+            return null;
         }
 
         var secret = JsonNode.Parse(File.ReadAllText(secretPath))!;
@@ -178,67 +202,64 @@ public sealed class GoogleAuth
                   "&state=" + state +
                   (string.IsNullOrWhiteSpace(cfg.GoogleDrive.LoginHint) ? "" : "&login_hint=" + Uri.EscapeDataString(cfg.GoogleDrive.LoginHint!));
 
-        using var listener = new HttpListener();
+        var listener = new HttpListener();
         listener.Prefixes.Add(redirect);
         listener.Start();
 
-        output.WriteLine();
-        output.WriteLine("  Sign in to Google Drive in the browser window that just opened.");
-        output.WriteLine("  Use the Google account that owns (or can edit) the storage folder.");
-        output.WriteLine("  If no browser opened, paste this address into one on THIS machine:");
-        output.WriteLine();
-        output.WriteLine("  " + url);
-        output.WriteLine();
-        ProtocolService.OpenInBrowser(url);
-
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromMinutes(10));
-        HttpListenerContext ctx;
-        try { ctx = await listener.GetContextAsync().WaitAsync(timeout.Token); }
-        catch (OperationCanceledException) { output.WriteLine("  Sign-in timed out."); return false; }
-
-        var q = System.Web.HttpUtility.ParseQueryString(ctx.Request.Url!.Query);
-        var ok = q["state"] == state && !string.IsNullOrEmpty(q["code"]);
-        var page = ok
-            ? "<h2>Ionity Local Drive is connected to Google Drive.</h2><p>You can close this tab.</p>"
-            : "<h2>Sign-in failed.</h2><p>" + WebUtility.HtmlEncode(q["error"] ?? "state mismatch") + "</p>";
-        var bytes = Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><body style=\"font-family:sans-serif;padding:2em\">" + page);
-        ctx.Response.ContentType = "text/html; charset=utf-8";
-        await ctx.Response.OutputStream.WriteAsync(bytes, ct);
-        ctx.Response.Close();
-        if (!ok) { output.WriteLine("  Sign-in failed: " + (q["error"] ?? "state mismatch")); return false; }
-
-        using var http = new HttpClient();
-        var form = new Dictionary<string, string>
+        async Task<bool> CompleteAsync()
         {
-            ["grant_type"] = "authorization_code",
-            ["code"] = q["code"]!,
-            ["client_id"] = clientId,
-            ["redirect_uri"] = redirect,
-            ["code_verifier"] = verifier,
-        };
-        if (!string.IsNullOrEmpty(clientSecret)) form["client_secret"] = clientSecret;
-        using var resp = await http.PostAsync(TokenEndpoint, new FormUrlEncodedContent(form), ct);
-        var body = await resp.Content.ReadAsStringAsync(ct);
-        if (!resp.IsSuccessStatusCode) { output.WriteLine("  Token exchange failed: " + body); return false; }
-        var tok = JsonNode.Parse(body)!;
-        var refresh = tok["refresh_token"]?.GetValue<string>();
-        if (string.IsNullOrEmpty(refresh)) { output.WriteLine("  Google returned no refresh token — try again."); return false; }
+            using var _ = listener;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromMinutes(10));
+            HttpListenerContext ctx;
+            try { ctx = await listener.GetContextAsync().WaitAsync(timeout.Token); }
+            catch (OperationCanceledException) { output.WriteLine("  Sign-in timed out."); return false; }
 
-        var tokenPath = TokenPath(cfg);
-        Directory.CreateDirectory(Path.GetDirectoryName(tokenPath)!);
-        var saved = new JsonObject
-        {
-            ["client_id"] = clientId,
-            ["client_secret"] = clientSecret,
-            ["refresh_token"] = refresh,
-            ["scope"] = Scope,
-            ["created"] = DateTimeOffset.UtcNow.ToString("o")
-        };
-        await File.WriteAllTextAsync(tokenPath, saved.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), ct);
-        TryRestrictToOwner(tokenPath);
-        output.WriteLine("  Signed in. Token saved to " + tokenPath);
-        return true;
+            var q = System.Web.HttpUtility.ParseQueryString(ctx.Request.Url!.Query);
+            var ok = q["state"] == state && !string.IsNullOrEmpty(q["code"]);
+            var page = ok
+                ? "<h2>Ionity Local Drive is connected to Google Drive.</h2><p>You can close this tab.</p>"
+                : "<h2>Sign-in failed.</h2><p>" + WebUtility.HtmlEncode(q["error"] ?? "state mismatch") + "</p>";
+            var bytes = Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><body style=\"font-family:sans-serif;padding:2em\">" + page);
+            ctx.Response.ContentType = "text/html; charset=utf-8";
+            await ctx.Response.OutputStream.WriteAsync(bytes, ct);
+            ctx.Response.Close();
+            if (!ok) { output.WriteLine("  Sign-in failed: " + (q["error"] ?? "state mismatch")); return false; }
+
+            using var http = new HttpClient();
+            var form = new Dictionary<string, string>
+            {
+                ["grant_type"] = "authorization_code",
+                ["code"] = q["code"]!,
+                ["client_id"] = clientId,
+                ["redirect_uri"] = redirect,
+                ["code_verifier"] = verifier,
+            };
+            if (!string.IsNullOrEmpty(clientSecret)) form["client_secret"] = clientSecret;
+            using var resp = await http.PostAsync(TokenEndpoint, new FormUrlEncodedContent(form), ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode) { output.WriteLine("  Token exchange failed: " + body); return false; }
+            var tok = JsonNode.Parse(body)!;
+            var refresh = tok["refresh_token"]?.GetValue<string>();
+            if (string.IsNullOrEmpty(refresh)) { output.WriteLine("  Google returned no refresh token — try again."); return false; }
+
+            var tokenPath = TokenPath(cfg);
+            Directory.CreateDirectory(Path.GetDirectoryName(tokenPath)!);
+            var saved = new JsonObject
+            {
+                ["client_id"] = clientId,
+                ["client_secret"] = clientSecret,
+                ["refresh_token"] = refresh,
+                ["scope"] = Scope,
+                ["created"] = DateTimeOffset.UtcNow.ToString("o")
+            };
+            await File.WriteAllTextAsync(tokenPath, saved.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), ct);
+            TryRestrictToOwner(tokenPath);
+            output.WriteLine("  Signed in. Token saved to " + tokenPath);
+            return true;
+        }
+
+        return (url, CompleteAsync());
     }
 
     private static int FreeLoopbackPort()

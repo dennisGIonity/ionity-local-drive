@@ -30,6 +30,9 @@ public interface IStorageBackend
     /// <summary>Physical root folder when files are on this machine; null for cloud backends.</summary>
     string? LocalRoot { get; }
 
+    /// <summary>Physical path of an item on this machine; null for cloud backends.</summary>
+    string? ToLocalPath(string path) => null;
+
     Task<StorageItem?> StatAsync(string path, CancellationToken ct = default);
 
     /// <summary>Direct children of a folder. Throws <see cref="DirectoryNotFoundException"/>.</summary>

@@ -61,8 +61,7 @@ public sealed class GoogleDriveBackend : IStorageBackend
 
     public GoogleDriveBackend(AppConfig cfg, GoogleAuth auth, HttpClient http)
     {
-        _cfg = cfg; _auth = auth; _http = http;
-        _http.Timeout = Timeout.InfiniteTimeSpan; // large uploads/downloads; per-call cancellation instead
+        _cfg = cfg; _auth = auth; _http = http; // give it Timeout = Infinite: large transfers use per-call cancellation
     }
 
     public string Mode => "GoogleDrive";

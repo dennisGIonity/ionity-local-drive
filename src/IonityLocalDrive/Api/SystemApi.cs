@@ -2,6 +2,7 @@ using System.Text;
 using System.Diagnostics;
 using System.Net;
 using IonityLocalDrive.Services;
+using IonityLocalDrive.Services.Storage;
 
 namespace IonityLocalDrive.Api;
 
@@ -196,6 +197,43 @@ public static class SystemApi
             return Results.File(Encoding.UTF8.GetBytes(sb.ToString()), "text/x-shellscript", "ionity-setup.sh");
         });
 
+        // ---- Storage location: cloud (Google Drive folder) or local folder, switchable live ----
+        g.MapGet("/storage", (StorageManager storage) => Results.Ok(storage.Status()));
+
+        g.MapPost("/storage", async ([Microsoft.AspNetCore.Mvc.FromBody] StorageBody body, StorageManager storage, HttpContext context, CancellationToken ct) =>
+        {
+            if (!IPAddress.IsLoopback(context.Connection.RemoteIpAddress ?? IPAddress.None))
+                return Results.Json(new { error = "Change the storage location on the host computer itself." }, statusCode: 403);
+            try { return Results.Ok(await storage.SwitchAsync(body.Mode, body.LocalPath, body.Folder, ct)); }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException or HttpRequestException)
+            { return Results.BadRequest(new { error = ex.Message }); }
+        });
+
+        g.MapPost("/storage/google-login", (StorageManager storage, HttpContext context) =>
+        {
+            if (!IPAddress.IsLoopback(context.Connection.RemoteIpAddress ?? IPAddress.None))
+                return Results.Json(new { error = "Sign in to Google on the host computer itself." }, statusCode: 403);
+            try { return Results.Ok(new { url = storage.StartLogin() }); }
+            catch (InvalidOperationException ex) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+
+        g.MapPost("/storage/google-client", async (HttpRequest req, StorageManager storage, HttpContext context, CancellationToken ct) =>
+        {
+            if (!IPAddress.IsLoopback(context.Connection.RemoteIpAddress ?? IPAddress.None))
+                return Results.Json(new { error = "Upload the Google client file on the host computer itself." }, statusCode: 403);
+            if (!req.HasFormContentType) return Results.BadRequest(new { error = "multipart/form-data expected" });
+            var form = await req.ReadFormAsync(ct);
+            var file = form.Files.FirstOrDefault();
+            if (file == null) return Results.BadRequest(new { error = "No file" });
+            try
+            {
+                await using var stream = file.OpenReadStream();
+                await storage.SaveClientSecretAsync(stream, ct);
+                return Results.Ok(storage.Status());
+            }
+            catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+        }).DisableAntiforgery();
+
         g.MapPost("/open-storage", (ShareService share, HttpContext context) =>
         {
             if (!IPAddress.IsLoopback(context.Connection.RemoteIpAddress ?? IPAddress.None))
@@ -304,6 +342,8 @@ public static class SystemApi
 
     private static string Url(string scheme, string host, int port) =>
         port == (scheme == "https" ? 443 : 80) ? $"{scheme}://{host}" : $"{scheme}://{host}:{port}";
+
+    public record StorageBody(string Mode, string? LocalPath, string? Folder);
 }
 
 /// <summary>Ports the server actually bound to (443/80 preferred, fallbacks otherwise).</summary>

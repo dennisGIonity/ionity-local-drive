@@ -19,6 +19,8 @@ public sealed class LocalStorageBackend : IStorageBackend
     public string DisplayRoot => _root;
     public string? LocalRoot => _root;
 
+    public string? ToLocalPath(string path) => Full(path);
+
     public string Full(string path)
     {
         var full = Path.GetFullPath(Path.Combine(_root, path));

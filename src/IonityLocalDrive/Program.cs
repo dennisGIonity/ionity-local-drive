@@ -48,8 +48,7 @@ if (deepLink is null && Environment.GetEnvironmentVariable("IONITY_ALLOW_MULTIPL
     }
 }
 
-var storage = await CreateStorageAsync(cfg);
-if (storage is null) { Environment.ExitCode = 2; return; }
+var storageManager = new StorageManager(cfg, await CreateStorageAsync(cfg));
 
 var cert = CertificateService.GetOrCreate(cfg, out var caPath);
 
@@ -92,7 +91,8 @@ builder.Services.Configure<FormOptions>(o =>
 builder.Services.AddSingleton(cfg);
 builder.Services.AddSingleton(logBuffer);
 builder.Services.AddSingleton<EventBus>();
-builder.Services.AddSingleton(storage);
+builder.Services.AddSingleton(storageManager);
+builder.Services.AddSingleton<IStorageBackend>(storageManager.Backend);
 builder.Services.AddHostedService<DriveWatchService>();
 builder.Services.AddSingleton<ReplicaService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ReplicaService>());
@@ -116,6 +116,15 @@ builder.Services.AddHttpClient();
 builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
 
 var app = builder.Build();
+
+storageManager.Switched += () =>
+{
+    var share = app.Services.GetRequiredService<ShareService>();
+    share.ResetStats();
+    share.Changed("");
+    app.Services.GetRequiredService<EventBus>().Publish("storage-changed", new { mode = storageManager.Current.Mode });
+    app.Logger.LogInformation("Storage switched to {mode}: {root}", storageManager.Current.Mode, storageManager.Current.DisplayRoot);
+};
 
 app.UseResponseCompression();
 // Intrusion guard — banned IPs get one uniform minimal answer, nothing else.
@@ -273,55 +282,60 @@ static int FirstFreePort(params int[] candidates)
     return candidates[^1];
 }
 
-// Picks the storage backend. In Google Drive mode, makes sure we are signed in and can reach
-// the folder before the server starts, so problems show up here and not as empty folders.
-static async Task<IStorageBackend?> CreateStorageAsync(AppConfig cfg)
+// Picks the active storage location: the Google Drive folder ("GoogleDrive") or a folder on this
+// machine ("Local"). Both stay configured; this is switchable later from Connect & Setup.
+// If the cloud folder can't be used yet (not signed in, folder missing) the drive starts on the
+// local folder instead of refusing to run, and says so.
+static async Task<IStorageBackend> CreateStorageAsync(AppConfig cfg)
 {
-    if (!cfg.UseGoogleDrive) return new LocalStorageBackend(cfg.StorageRoot);
+    if (!cfg.UseGoogleDrive) return StorageManager.CreateLocal(cfg);
 
-    var http = new HttpClient(new SocketsHttpHandler
+    void FallBack(string why)
     {
-        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-        AutomaticDecompression = System.Net.DecompressionMethods.All
-    });
-    var auth = new GoogleAuth(cfg, new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
+        Console.WriteLine("  " + why);
+        Console.WriteLine("  → Running from the LOCAL storage folder for now. Switch to the cloud folder any time");
+        Console.WriteLine("    in the app: Connect & Setup → Storage location.");
+        cfg.StorageMode = "Local";
+    }
+
+    var probe = new StorageManager(cfg, new LocalStorageBackend(Path.Combine(cfg.DataDir, "probe")));
+    var auth = probe.NewAuth();
     if (!auth.HasCredentials)
     {
         Console.WriteLine();
-        Console.WriteLine("  Storage is set to Google Drive, but this machine is not signed in yet.");
-        var interactive = Environment.UserInteractive && !Console.IsInputRedirected;
-        if (!interactive || !await GoogleAuth.RunLoginAsync(cfg, Console.Out, CancellationToken.None))
+        Console.WriteLine("  Storage is set to the Google Drive folder, but this machine is not signed in to Google yet.");
+        var interactive = Environment.UserInteractive && !Console.IsInputRedirected && !Console.IsOutputRedirected &&
+                          Environment.GetEnvironmentVariable("IONITY_NO_LOGIN_PROMPT") != "1";
+        if (!interactive || !File.Exists(GoogleAuth.ClientSecretPath(cfg)) ||
+            !await GoogleAuth.RunLoginAsync(cfg, Console.Out, CancellationToken.None))
         {
-            Console.WriteLine("  Run  IonityLocalDrive --google-login  on this machine, then start the drive again.");
-            Console.WriteLine("  (To use a local folder instead, set \"StorageMode\": \"Local\" in ionity.config.json.)");
-            return null;
+            FallBack("Sign in with  IonityLocalDrive --google-login  or from the app.");
+            return StorageManager.CreateLocal(cfg);
         }
     }
 
-    var drive = new GoogleDriveBackend(cfg, auth, http);
     try
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var (name, canAdd) = await drive.VerifyAsync(cts.Token);
+        var (drive, name, canAdd) = await probe.CreateCloudAsync(cts.Token);
         Console.WriteLine($"  Google Drive     : \"{name}\" via {auth.Describe()}{(canAdd ? "" : "  (READ-ONLY — ask the owner for Editor access)")}");
-    }
-    catch (InvalidOperationException ex) when (ex.Message.Contains("sign-in", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("--google-login"))
-    {
-        Console.WriteLine("  " + ex.Message);
-        return null;
+        return drive;
     }
     catch (FileNotFoundException)
     {
-        Console.WriteLine($"  Google Drive folder {cfg.GoogleDrive.FolderId} was not found for {auth.Describe()}.");
-        Console.WriteLine("  Check GoogleDrive.FolderId in ionity.config.json and that the folder is shared with this account.");
-        return null;
+        FallBack($"Google Drive folder {cfg.GoogleDrive.FolderId} was not found for {auth.Describe()}.");
+    }
+    catch (InvalidOperationException ex)
+    {
+        FallBack(ex.Message);
     }
     catch (Exception ex)
     {
-        // No internet right now: start anyway; the drive comes alive once Google is reachable.
+        // No internet right now: keep the cloud folder; it comes alive once Google is reachable.
         Console.WriteLine($"  Google Drive not reachable yet ({ex.Message}). Starting anyway; retrying in the background.");
+        return new GoogleDriveBackend(cfg, auth, new HttpClient { Timeout = Timeout.InfiniteTimeSpan });
     }
-    return drive;
+    return StorageManager.CreateLocal(cfg);
 }
 
 static List<string> BuildReport(AppConfig cfg, int httpsPort, int httpPort)
@@ -342,12 +356,12 @@ static List<string> BuildReport(AppConfig cfg, int httpsPort, int httpPort)
     report.Add($"Gate^Flame fleet : {HttpsUrl(cfg.MdnsName + ".local")}/gateflame/   (bridge to {cfg.GateFlameFleetUrl})");
     if (cfg.UseGoogleDrive)
     {
-        report.Add($"Storage          : Google Drive (live, no local copy)");
+        report.Add($"Storage          : CLOUD — Google Drive folder (live, no local copy)");
         report.Add($"Drive folder     : https://drive.google.com/drive/folders/{cfg.GoogleDrive.FolderId}");
     }
     else
     {
-        report.Add($"Storage root     : {cfg.StorageRoot}");
+        report.Add($"Storage          : LOCAL — {cfg.StorageRoot}   (switch in Connect & Setup)");
         report.Add($"Replica          : {(string.IsNullOrWhiteSpace(cfg.ReplicaRoot) ? "off (set ReplicaRoot in ionity.config.json)" : cfg.ReplicaRoot)}");
     }
     report.Add($"AI endpoint      : {(string.IsNullOrWhiteSpace(cfg.AiEndpoint) ? "offline features only (set AiEndpoint for Ask-AI)" : cfg.AiEndpoint)}");

@@ -30,8 +30,7 @@ public sealed class ShareService
     public string Resolve(string? relative) => StoragePath.Normalize(relative);
 
     /// <summary>Physical path for local storage (null in cloud mode).</summary>
-    public string? LocalPath(string relative) =>
-        _store is LocalStorageBackend local ? local.Full(Resolve(relative)) : null;
+    public string? LocalPath(string relative) => _store.ToLocalPath(Resolve(relative));
 
     public async Task<List<FileEntry>> ListAsync(string? relative, CancellationToken ct = default)
     {
@@ -250,6 +249,9 @@ public sealed class ShareService
             if (await _store.StatAsync(candidate, ct) == null) return candidate;
         }
     }
+
+    /// <summary>Called after the storage location is switched.</summary>
+    public void ResetStats() => _stats = null;
 
     public void Changed(string dirRelative) =>
         _bus.Publish("fs-changed", new { dir = dirRelative.Replace('\\', '/') });
