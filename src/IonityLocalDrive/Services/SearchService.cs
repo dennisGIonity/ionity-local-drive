@@ -1,3 +1,5 @@
+using IonityLocalDrive.Services.Storage;
+
 namespace IonityLocalDrive.Services;
 
 public record SearchHit(string Name, string Path, bool IsDir, long Size, DateTimeOffset Modified,
@@ -19,62 +21,63 @@ public sealed class SearchService
 
     public SearchService(ShareService share, AppConfig cfg) { _share = share; _cfg = cfg; }
 
-    public List<SearchHit> Search(string query, string? scope, bool content, int limit = 200)
+    public async Task<List<SearchHit>> SearchAsync(string query, string? scope, bool content, int limit = 200, CancellationToken ct = default)
     {
         query = query.Trim();
         if (query.Length == 0) return new();
-        var root = _share.Resolve(scope);
-        if (!Directory.Exists(root)) return new();
+        var root = await _share.StatAsync(scope, ct);
+        if (root is not { IsDir: true }) return new();
 
         var hits = new List<SearchHit>();
         var gate = new object();
-        var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+        var all = new List<StorageItem>();
+        var cap = _share.IsCloud ? 50_000 : 200_000;
 
         // Name matches (files + folders)
-        foreach (var entry in Directory.EnumerateFileSystemEntries(root, "*", opts))
+        await foreach (var entry in _share.WalkAsync(root.Path, ct))
         {
-            var name = Path.GetFileName(entry);
-            var score = ScoreName(name, query);
-            if (score <= 0) continue;
-            var isDir = Directory.Exists(entry);
-            long size = -1; DateTimeOffset mod = default;
-            try
-            {
-                if (isDir) { mod = new DirectoryInfo(entry).LastWriteTimeUtc; }
-                else { var fi = new FileInfo(entry); size = fi.Length; mod = fi.LastWriteTimeUtc; }
-            }
-            catch { }
-            hits.Add(new SearchHit(name, _share.ToRelative(entry), isDir, size, mod,
-                isDir ? "folder" : ShareService.KindOf(name), score, null));
-            if (hits.Count >= limit * 3) break;
+            all.Add(entry);
+            if (all.Count >= cap) break;
+            var score = ScoreName(entry.Name, query);
+            if (score <= 0 || hits.Count >= limit * 3) continue;
+            hits.Add(ToHit(entry, score, null));
         }
 
         // Content matches
         if (content && _cfg.EnableContentSearch)
         {
-            var candidates = Directory.EnumerateFiles(root, "*", opts)
-                .Where(f => TextExts.Contains(Path.GetExtension(f)))
-                .Where(f => { try { return new FileInfo(f).Length <= 4 * 1024 * 1024; } catch { return false; } })
-                .Take(20000);
-
-            Parallel.ForEach(candidates, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
-                file =>
-                {
-                    try
+            // Google Drive indexes file contents (incl. PDFs and Office docs) — ask it, then keep
+            // only hits that live inside the searched folder.
+            var serverIds = await _share.Store.FullTextSearchAsync(query, ct);
+            if (serverIds != null)
+            {
+                foreach (var f in all.Where(f => !f.IsDir && f.Id != null && serverIds.Contains(f.Id)))
+                    hits.Add(ToHit(f, 0.55, "contains “" + query + "”"));
+            }
+            else
+            {
+                var candidates = all
+                    .Where(f => !f.IsDir && TextExts.Contains(Path.GetExtension(f.Name)) && f.Size <= 4 * 1024 * 1024)
+                    .Take(20000);
+                await Parallel.ForEachAsync(candidates,
+                    new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount, CancellationToken = ct },
+                    async (file, token) =>
                     {
-                        var text = File.ReadAllText(file);
-                        var idx = text.IndexOf(query, StringComparison.OrdinalIgnoreCase);
-                        if (idx < 0) return;
-                        var start = Math.Max(0, idx - 60);
-                        var len = Math.Min(text.Length - start, 160);
-                        var snippet = text.Substring(start, len).ReplaceLineEndings(" ");
-                        var fi = new FileInfo(file);
-                        var hit = new SearchHit(fi.Name, _share.ToRelative(file), false, fi.Length,
-                            fi.LastWriteTimeUtc, ShareService.KindOf(fi.Name), 0.55, snippet);
-                        lock (gate) hits.Add(hit);
-                    }
-                    catch { }
-                });
+                        try
+                        {
+                            var text = await _share.ReadTextAsync(file.Path, 4 * 1024 * 1024, token);
+                            if (text == null) return;
+                            var idx = text.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+                            if (idx < 0) return;
+                            var start = Math.Max(0, idx - 60);
+                            var len = Math.Min(text.Length - start, 160);
+                            var snippet = text.Substring(start, len).ReplaceLineEndings(" ");
+                            lock (gate) hits.Add(ToHit(file, 0.55, snippet));
+                        }
+                        catch (OperationCanceledException) { throw; }
+                        catch { }
+                    });
+            }
         }
 
         return hits
@@ -82,6 +85,10 @@ public sealed class SearchService
             .OrderByDescending(h => h.Score).ThenBy(h => h.Name, StringComparer.OrdinalIgnoreCase)
             .Take(limit).ToList();
     }
+
+    private static SearchHit ToHit(StorageItem i, double score, string? snippet) =>
+        new(i.Name, i.Path, i.IsDir, i.IsDir ? -1 : i.Size, i.Modified,
+            i.IsDir ? "folder" : ShareService.KindOf(i.Name), score, snippet);
 
     /// <summary>1.0 exact, 0.9 prefix, 0.8 substring, 0.3-0.7 fuzzy subsequence, 0 no match.</summary>
     public static double ScoreName(string name, string query)

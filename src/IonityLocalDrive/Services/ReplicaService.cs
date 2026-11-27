@@ -15,7 +15,7 @@ public sealed class ReplicaService : BackgroundService
 
     public ReplicaService(AppConfig cfg, ILogger<ReplicaService> log) { _cfg = cfg; _log = log; }
 
-    public bool Enabled => !string.IsNullOrWhiteSpace(_cfg.ReplicaRoot);
+    public bool Enabled => !_cfg.UseGoogleDrive && !string.IsNullOrWhiteSpace(_cfg.ReplicaRoot);
 
     private string? Map(string relative)
     {

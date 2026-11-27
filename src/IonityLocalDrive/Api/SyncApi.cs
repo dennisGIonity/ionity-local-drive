@@ -13,31 +13,30 @@ public static class SyncApi
     {
         var g = app.MapGroup("/api/sync");
 
-        g.MapGet("/manifest", (ShareService share, string? path, bool? hash) =>
+        g.MapGet("/manifest", async (ShareService share, string? path, bool? hash, CancellationToken ct) =>
         {
-            string root;
-            try { root = share.Resolve(path); }
+            Services.Storage.StorageItem? root;
+            try { root = await share.StatAsync(path, ct); }
             catch (UnauthorizedAccessException e) { return Results.BadRequest(new { error = e.Message }); }
-            if (!Directory.Exists(root)) return Results.NotFound(new { error = "Folder not found" });
+            if (root is not { IsDir: true }) return Results.NotFound(new { error = "Folder not found" });
+            var basePath = root.Path;
 
             var entries = new List<object>();
-            var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
-            foreach (var f in Directory.EnumerateFiles(root, "*", opts))
+            await foreach (var f in share.WalkAsync(basePath, ct))
             {
-                FileInfo fi;
-                try { fi = new FileInfo(f); } catch { continue; }
-                string? h = null;
-                if (hash == true && fi.Length <= 256L * 1024 * 1024)
+                if (f.IsDir) continue;
+                string? h = f.Hash; // Google Drive supplies an MD5 for free
+                if (hash == true && h == null && !share.IsCloud && f.Size <= 256L * 1024 * 1024)
                 {
-                    try { using var fs = File.OpenRead(f); h = Convert.ToHexString(SHA256.HashData(fs)); }
+                    try { await using var fs = await share.OpenReadAsync(f.Path, ct: ct); h = Convert.ToHexString(await SHA256.HashDataAsync(fs, ct)); }
                     catch { }
                 }
                 entries.Add(new
                 {
-                    path = share.ToRelative(f),
-                    size = fi.Length,
-                    mtime = ((DateTimeOffset)fi.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
-                    hash = h
+                    path = f.Path,
+                    size = f.Size,
+                    mtime = f.Modified.ToUnixTimeMilliseconds(),
+                    hash = hash == true ? h : null
                 });
                 if (entries.Count >= 100_000) break;
             }

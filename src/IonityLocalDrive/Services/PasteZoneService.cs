@@ -17,7 +17,6 @@ public sealed class PasteZoneService
     private readonly object _gate = new();
     private List<PasteItem> _items = new();
 
-    private string ZoneDir => Path.Combine(_cfg.StorageRoot, "PasteZone");
     private string IndexPath => Path.Combine(_cfg.DataDir, "pastezone.json");
 
     public PasteZoneService(AppConfig cfg, ShareService share, EventBus bus)
@@ -35,8 +34,14 @@ public sealed class PasteZoneService
                 _items = JsonSerializer.Deserialize<List<PasteItem>>(File.ReadAllText(IndexPath)) ?? new();
         }
         catch { _items = new(); }
-        // Drop entries whose backing file vanished
-        _items = _items.Where(i => i.Type == "text" || (i.FilePath != null && File.Exists(Path.Combine(_cfg.StorageRoot, i.FilePath)))).ToList();
+        // Drop entries whose backing file vanished (checked against the active storage backend)
+        _items = _items.Where(i => i.Type == "text" || (i.FilePath != null && FileExists(i.FilePath))).ToList();
+    }
+
+    private bool FileExists(string rel)
+    {
+        try { return _share.StatAsync(rel).GetAwaiter().GetResult() != null; }
+        catch { return true; } // offline / transient error: keep the entry
     }
 
     private void Persist()
@@ -71,7 +76,7 @@ public sealed class PasteZoneService
     public async Task<PasteItem> AddFileAsync(string fileName, Stream content, string device, CancellationToken ct)
     {
         var rel = await _share.SaveUploadAsync("PasteZone", fileName, content, ct);
-        var size = new FileInfo(Path.Combine(_cfg.StorageRoot, rel)).Length;
+        var size = (await _share.StatAsync(rel, ct))?.Size ?? 0;
         var item = new PasteItem(Guid.NewGuid().ToString("N")[..12], "file", null, rel,
             Path.GetFileName(rel), size, device, DateTimeOffset.UtcNow);
         lock (_gate) { _items.Add(item); Persist(); }
@@ -91,7 +96,7 @@ public sealed class PasteZoneService
         }
         if (item.FilePath != null)
         {
-            try { _share.Delete(item.FilePath); } catch { }
+            try { _share.DeleteAsync(item.FilePath).GetAwaiter().GetResult(); } catch { }
         }
         _bus.Publish("paste-removed", new { id });
         return true;

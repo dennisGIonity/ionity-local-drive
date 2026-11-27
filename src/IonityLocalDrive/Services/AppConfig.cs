@@ -11,6 +11,11 @@ public sealed class AppConfig
     public int HttpsFallbackPort { get; set; } = 8443;
     public int HttpPort { get; set; } = 80;
     public int HttpFallbackPort { get; set; } = 8080;
+    /// <summary>"GoogleDrive" (default): files live directly in the Google Drive folder below —
+    /// nothing is kept or synced locally. "Local": files live in <see cref="StorageRoot"/> on this machine.</summary>
+    public string StorageMode { get; set; } = "GoogleDrive";
+    public GoogleDriveOptions GoogleDrive { get; set; } = new();
+    /// <summary>Local storage folder, used only when StorageMode is "Local".</summary>
     public string StorageRoot { get; set; } = "";
     /// <summary>Optional custom folder for the encrypted vault store. Defaults to ionity-data/vault.</summary>
     public string? VaultRoot { get; set; }
@@ -48,6 +53,8 @@ public sealed class AppConfig
         "https://refactored-adventure-kmrnvyq.pages.github.io"
     ];
 
+    [JsonIgnore] public bool UseGoogleDrive =>
+        string.Equals(StorageMode, "GoogleDrive", StringComparison.OrdinalIgnoreCase);
     [JsonIgnore] public string BaseDir { get; private set; } = "";
     [JsonIgnore] public string DataDir => Path.Combine(BaseDir, "ionity-data");
     [JsonIgnore] public string CertPath => Path.Combine(DataDir, "ionity-server.pfx");
@@ -60,12 +67,20 @@ public sealed class AppConfig
         var baseDir = AppContext.BaseDirectory;
         var cfgPath = Path.Combine(baseDir, "ionity.config.json");
         AppConfig cfg;
+        var needsSave = !File.Exists(cfgPath);
         if (File.Exists(cfgPath))
         {
-            try { cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(cfgPath)) ?? new AppConfig(); }
+            try
+            {
+                var raw = File.ReadAllText(cfgPath);
+                cfg = JsonSerializer.Deserialize<AppConfig>(raw) ?? new AppConfig();
+                // Older configs predate cloud storage: write the new keys so they are visible/editable.
+                if (!raw.Contains("\"StorageMode\"", StringComparison.Ordinal)) needsSave = true;
+            }
             catch { cfg = new AppConfig(); }
         }
         else cfg = new AppConfig();
+        cfg.GoogleDrive ??= new GoogleDriveOptions();
 
         cfg.BaseDir = baseDir;
         // Migrate old default domains from persisted configs (user-customized names are kept).
@@ -77,12 +92,15 @@ public sealed class AppConfig
         if (string.IsNullOrWhiteSpace(cfg.StorageRoot))
             cfg.StorageRoot = Path.Combine(baseDir, "IonityDrive");
 
-        Directory.CreateDirectory(cfg.StorageRoot);
-        Directory.CreateDirectory(Path.Combine(cfg.StorageRoot, "Shared"));
-        Directory.CreateDirectory(Path.Combine(cfg.StorageRoot, "PasteZone"));
+        if (!cfg.UseGoogleDrive)
+        {
+            Directory.CreateDirectory(cfg.StorageRoot);
+            Directory.CreateDirectory(Path.Combine(cfg.StorageRoot, "Shared"));
+            Directory.CreateDirectory(Path.Combine(cfg.StorageRoot, "PasteZone"));
+        }
         Directory.CreateDirectory(cfg.DataDir);
 
-        if (!File.Exists(cfgPath))
+        if (needsSave)
         {
             try { File.WriteAllText(cfgPath, JsonSerializer.Serialize(cfg, JsonOpts)); } catch { /* read-only media */ }
         }
@@ -94,4 +112,28 @@ public sealed class AppConfig
         var cfgPath = Path.Combine(BaseDir, "ionity.config.json");
         try { File.WriteAllText(cfgPath, JsonSerializer.Serialize(this, JsonOpts)); } catch { }
     }
+}
+
+/// <summary>Google Drive storage settings (StorageMode = "GoogleDrive").</summary>
+public sealed class GoogleDriveOptions
+{
+    /// <summary>The Drive folder the app runs from — the id in its URL
+    /// (drive.google.com/drive/folders/&lt;id&gt;). Default: the Ionity "Offline_Server" folder.</summary>
+    public string FolderId { get; set; } = "1FPglU6NBZIm-KKR-Nal_mx5owEMXV-1C";
+    /// <summary>OAuth "Desktop app" client JSON, needed once for --google-login.
+    /// Default: ionity-data/google-oauth-client.json. Keep it in E:\.claude\_vault.</summary>
+    public string? ClientSecretPath { get; set; }
+    /// <summary>Where the sign-in token is stored. Default: ionity-data/google-drive-token.json.</summary>
+    public string? TokenPath { get; set; }
+    /// <summary>Optional e-mail pre-filled on the Google sign-in page.</summary>
+    public string? LoginHint { get; set; }
+    /// <summary>Alternative to OAuth: a service-account key JSON (folder must be shared with it;
+    /// uploads need a Workspace shared drive because service accounts have no storage quota).</summary>
+    public string? ServiceAccountKeyPath { get; set; }
+    /// <summary>Workspace domain-wide delegation: user the service account acts as.</summary>
+    public string? ImpersonateUser { get; set; }
+    /// <summary>How long folder listings are cached (seconds).</summary>
+    public int CacheSeconds { get; set; } = 20;
+    /// <summary>How often changes made directly in Google Drive are picked up (seconds, 0 = off).</summary>
+    public int ChangePollSeconds { get; set; } = 30;
 }

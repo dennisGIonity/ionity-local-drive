@@ -13,10 +13,16 @@ _Native-AI · AIoT · Cloud · Edge — by [Ionity Global (Pty) Ltd](https://ion
 
 ## What it is
 
-Ionity Local Drive turns any Windows or Linux machine into a **local share drive** for your whole
+Ionity Local Drive turns any Windows or Linux machine into a **share drive** for your whole
 Wi-Fi network, reachable at **`https://ionity.wifi-drive`** (or `https://ionity.local` via mDNS,
 or the LAN IP directly). Every phone, tablet and laptop opens the same beautiful web app —
-installable as a **PWA on Android/iOS** — no cloud, no accounts, no data leaving your network.
+installable as a **PWA on Android/iOS**.
+
+Since v1.6 the drive **runs from a Google Drive folder** by default: the host reads and writes
+that folder directly through the Drive API. Nothing is copied or synced to the host machine —
+what is in the Drive folder is exactly what every device sees, and you decide what goes in or
+out by managing the folder yourself (in Google Drive or through the app). Set
+`"StorageMode": "Local"` to keep files on the host's own disk instead.
 
 ## Features
 
@@ -60,7 +66,8 @@ Then open the address printed in the console from any device on the same Wi-Fi.
 On first connect, type the cycling 6-digit code from the host screen — or scan its QR
 to pair without typing. No certificate installation is needed for the HTTP + pairing flow;
 HTTPS remains available for devices that trust the Ionity CA.
-Everything lives next to the executable in `IonityDrive/` — fully portable.
+Settings and host secrets live next to the executable in `ionity-data/`; files live in the
+Google Drive folder (or in `IonityDrive/` in Local mode).
 
 ### GitHub-hosted PWA
 
@@ -79,18 +86,67 @@ and Connect & Setup page show the selected fallback ports.
 For **`https://ionity.wifi-drive`**, run the one-line hosts script from the app's
 **Connect & Setup** tab (Windows `.ps1` / Linux `.sh`), and trust the CA from the same page.
 
+## Google Drive storage (default)
+
+The drive's files live in one Google Drive folder — by default **Offline_Server**
+(`1FPglU6NBZIm-KKR-Nal_mx5owEMXV-1C`). The host signs in to Google once and then serves that
+folder to every device on the Wi-Fi.
+
+**One-time setup on the host**
+
+1. In [Google Cloud Console](https://console.cloud.google.com): create a project, enable the
+   **Google Drive API**, set up the OAuth consent screen (External, add yourself as a test user)
+   and create an **OAuth client ID** of type **Desktop app**. Download its JSON.
+2. Save the JSON as `ionity-data/google-oauth-client.json` next to the program — or keep it in
+   `E:\.claude\_vault\` and point `GoogleDrive.ClientSecretPath` at it.
+3. Run `IonityLocalDrive --google-login` and sign in with the Google account that owns (or has
+   **Editor** access to) the folder. The refresh token is stored in
+   `ionity-data/google-drive-token.json` on the host only — never in Drive, never in git.
+   Headless Raspberry Pi: sign in on a PC, then copy that token file to the Pi's `ionity-data/`.
+4. Start the drive normally. The console shows the folder name it connected to.
+
+**How it behaves**
+
+| | |
+|---|---|
+| Live, no local copy | Lists, previews, downloads (with range/seek), uploads (resumable, any size), rename, move, copy, WebDAV — all go straight to Drive |
+| Your own changes | Files you add/remove in Google Drive yourself appear on every device within ~30 s (Drive change feed) |
+| Deleting | Goes to the **Google Drive bin** (recoverable for 30 days), never permanent |
+| Google Docs/Sheets/Slides | Shown as `.docx` / `.xlsx` / `.pptx` (Drawings as `.png`) and exported on download |
+| Shortcuts | Followed to their target |
+| Search | Name search over the folder tree + Google's own full-text index (finds text inside PDFs and Office files too) |
+| Duplicates | Uses Drive's MD5 checksums — no downloads needed |
+| Kept on the host | Only secrets and settings: certificates, pairing keys, PIN hash, the Encrypted Vault and the Google token (`ionity-data/`) |
+| Replica mirroring | Not used in Google Drive mode (Drive is already redundant) |
+| No internet | The host still starts; folder access resumes once Google is reachable |
+
+A service account also works (`GoogleDrive.ServiceAccountKeyPath`, folder shared with the
+service-account email), but Google gives service accounts no storage quota, so uploads only work
+on a Workspace **shared drive**. For a personal Gmail folder use the sign-in above.
+
 ## Configuration — `ionity.config.json`
 
 ```jsonc
 {
   "Domain": "ionity.wifi-drive",
   "HttpsPort": 443,            // auto-falls back to 8443 → 9443
-  "StorageRoot": "",            // default: ./IonityDrive
-  "ReplicaRoot": "D:/IonityMirror",  // optional second-disk redundancy
+  "StorageMode": "GoogleDrive", // or "Local"
+  "GoogleDrive": {
+    "FolderId": "1FPglU6NBZIm-KKR-Nal_mx5owEMXV-1C", // the id in the folder's Drive URL
+    "ClientSecretPath": "E:/.claude/_vault/ionity-drive-oauth-client.json", // only for --google-login
+    "LoginHint": null,          // optional e-mail pre-filled on the Google sign-in page
+    "CacheSeconds": 20,         // how long folder listings are cached
+    "ChangePollSeconds": 30     // how often outside changes are picked up (0 = off)
+  },
+  "StorageRoot": "",            // Local mode only; default: ./IonityDrive
+  "ReplicaRoot": "D:/IonityMirror",  // Local mode only: optional second-disk redundancy
   "AiEndpoint": "http://localhost:11434", // optional: Ollama / OpenAI-compatible
   "AiModel": "llama3.2"
 }
 ```
+
+Existing installs pick up the new keys automatically on first start (and switch to Google Drive
+mode); set `"StorageMode": "Local"` to keep the old behaviour.
 
 ## Build from source
 
@@ -110,6 +166,7 @@ Raspberry Pi 5 uses `ionity-local-drive-linux-arm64.sh`.
 ## Architecture
 
 - **ASP.NET Core (net10.0)** minimal API, single self-contained file, web UI embedded in the binary
+- `Services/Storage/` — storage backends behind one interface: `GoogleDriveBackend` (Drive API v3, resumable uploads, path↔id cache, change feed) and `LocalStorageBackend`; `GoogleAuth` (OAuth installed-app sign-in with PKCE, or service account)
 - `Services/` — certificates, mDNS responder, safe path resolution, parallel search, paste zone, replica mirroring, AI
 - `Api/` — files, paste, AI, sync manifest, WebDAV (class-1), system/setup
 - `wwwroot/` — dependency-light vanilla SPA in the Ionity Global design system, unique SVG icon set, bundled fonts & viewers (works with zero internet)

@@ -11,10 +11,10 @@ public static class SystemApi
     {
         var g = app.MapGroup("/api/system");
 
-        g.MapGet("/info", (AppConfig cfg, ShareService share, ReplicaService replica, HttpContext context) =>
+        g.MapGet("/info", async (AppConfig cfg, ShareService share, ReplicaService replica, HttpContext context, CancellationToken ct) =>
         {
-            var (files, folders, bytes) = share.Stats();
-            var drive = SafeDriveInfo(cfg.StorageRoot);
+            var (files, folders, bytes) = await share.StatsAsync(ct);
+            var (total, free) = await share.Store.CapacityAsync(ct);
             return Results.Ok(new
             {
                 name = "Ionity Local Drive",
@@ -26,14 +26,15 @@ public static class SystemApi
                 ips = CertificateService.GetLanIps().Select(ip => ip.ToString()),
                 httpsPort = ActualPorts.Https,
                 httpPort = ActualPorts.Http,
-                storageRoot = cfg.StorageRoot,
+                storageRoot = share.Root,
+                storageMode = share.Store.Mode,
                 baseDir = cfg.BaseDir,
                 isHost = IPAddress.IsLoopback(context.Connection.RemoteIpAddress ?? IPAddress.None),
                 replica = replica.Enabled ? cfg.ReplicaRoot : null,
                 firewallReady = !OperatingSystem.IsWindows() || FirewallService.IsAdministrator(),
                 files, folders, bytes,
-                freeBytes = drive?.AvailableFreeSpace,
-                totalDriveBytes = drive?.TotalSize
+                freeBytes = free,
+                totalDriveBytes = total
             });
         });
 
@@ -156,7 +157,7 @@ public static class SystemApi
                 <a class="btn" href="{{https}}/">2. Open secure app</a></p>
                 <p class="warn">If neither button responds, Windows Firewall is blocking the server. On the host PC, download and run the Windows setup script as Administrator.</p>
                 <p><a class="btn" href="{{http}}/api/system/setup/windows" download="ionity-setup.ps1">Windows host setup</a></p>
-                <p>Host storage: <code>{{System.Net.WebUtility.HtmlEncode(cfg.StorageRoot)}}</code></p>
+                <p>Host storage: <code>{{System.Net.WebUtility.HtmlEncode(cfg.UseGoogleDrive ? "Google Drive folder " + cfg.GoogleDrive.FolderId : cfg.StorageRoot)}}</code></p>
                 </main></body></html>
                 """;
             return Results.Content(html, "text/html; charset=utf-8");
@@ -195,7 +196,7 @@ public static class SystemApi
             return Results.File(Encoding.UTF8.GetBytes(sb.ToString()), "text/x-shellscript", "ionity-setup.sh");
         });
 
-        g.MapPost("/open-storage", (AppConfig cfg, HttpContext context) =>
+        g.MapPost("/open-storage", (ShareService share, HttpContext context) =>
         {
             if (!IPAddress.IsLoopback(context.Connection.RemoteIpAddress ?? IPAddress.None))
                 return Results.Forbid();
@@ -203,7 +204,7 @@ public static class SystemApi
             {
                 Process.Start(new ProcessStartInfo
                 {
-                    FileName = cfg.StorageRoot,
+                    FileName = share.Root, // local folder, or the Drive folder URL in the browser
                     UseShellExecute = true
                 });
                 return Results.Ok();
@@ -300,11 +301,6 @@ public static class SystemApi
         });
     }
 
-    private static DriveInfo? SafeDriveInfo(string path)
-    {
-        try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!); }
-        catch { return null; }
-    }
 
     private static string Url(string scheme, string host, int port) =>
         port == (scheme == "https" ? 443 : 80) ? $"{scheme}://{host}" : $"{scheme}://{host}:{port}";

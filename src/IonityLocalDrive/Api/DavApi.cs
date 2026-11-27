@@ -1,7 +1,7 @@
 using System.Text;
 using System.Xml;
 using IonityLocalDrive.Services;
-using Microsoft.AspNetCore.StaticFiles;
+using IonityLocalDrive.Services.Storage;
 
 namespace IonityLocalDrive.Api;
 
@@ -14,8 +14,6 @@ namespace IonityLocalDrive.Api;
 /// </summary>
 public static class DavApi
 {
-    private static readonly FileExtensionContentTypeProvider ContentTypes = new();
-
     public static void MapDav(this WebApplication app)
     {
         app.Map("/dav/{**davPath}", HandleAsync);
@@ -25,81 +23,88 @@ public static class DavApi
     private static async Task HandleAsync(HttpContext ctx)
     {
         var share = ctx.RequestServices.GetRequiredService<ShareService>();
-        var rel = (ctx.Request.RouteValues["davPath"] as string ?? "").Replace('\\', '/');
-
-        string full;
-        try { full = share.Resolve(rel); }
+        var ct = ctx.RequestAborted;
+        string rel;
+        try { rel = share.Resolve(ctx.Request.RouteValues["davPath"] as string ?? ""); }
         catch (UnauthorizedAccessException) { ctx.Response.StatusCode = 403; return; }
 
-        switch (ctx.Request.Method.ToUpperInvariant())
+        try
         {
-            case "OPTIONS":
-                ctx.Response.Headers["DAV"] = "1";
-                ctx.Response.Headers["MS-Author-Via"] = "DAV";
-                ctx.Response.Headers.Allow = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, DELETE, MOVE, COPY";
-                ctx.Response.StatusCode = 200;
-                return;
-
-            case "PROPFIND":
-                await PropFindAsync(ctx, share, rel, full);
-                return;
-
-            case "GET":
-            case "HEAD":
-                if (Directory.Exists(full)) { await PropFindAsync(ctx, share, rel, full); return; }
-                if (!File.Exists(full)) { ctx.Response.StatusCode = 404; return; }
-                ContentTypes.TryGetContentType(full, out var mime);
-                ctx.Response.ContentType = mime ?? "application/octet-stream";
-                ctx.Response.ContentLength = new FileInfo(full).Length;
-                if (ctx.Request.Method == "GET")
-                    await ctx.Response.SendFileAsync(full);
-                return;
-
-            case "PUT":
+            switch (ctx.Request.Method.ToUpperInvariant())
             {
-                var dir = Path.GetDirectoryName(rel)?.Replace('\\', '/') ?? "";
-                var name = Path.GetFileName(rel);
-                if (string.IsNullOrEmpty(name)) { ctx.Response.StatusCode = 400; return; }
-                var existed = File.Exists(full);
-                await share.SaveUploadAsync(dir, name, ctx.Request.Body, ctx.RequestAborted, overwrite: true);
-                ctx.Response.StatusCode = existed ? 204 : 201;
-                return;
-            }
+                case "OPTIONS":
+                    ctx.Response.Headers["DAV"] = "1";
+                    ctx.Response.Headers["MS-Author-Via"] = "DAV";
+                    ctx.Response.Headers.Allow = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, DELETE, MOVE, COPY";
+                    ctx.Response.StatusCode = 200;
+                    return;
 
-            case "MKCOL":
-                if (Directory.Exists(full) || File.Exists(full)) { ctx.Response.StatusCode = 405; return; }
-                share.CreateFolder(rel);
-                ctx.Response.StatusCode = 201;
-                return;
+                case "PROPFIND":
+                    await PropFindAsync(ctx, share, rel);
+                    return;
 
-            case "DELETE":
-                if (!Directory.Exists(full) && !File.Exists(full)) { ctx.Response.StatusCode = 404; return; }
-                try { share.Delete(rel); ctx.Response.StatusCode = 204; }
-                catch (UnauthorizedAccessException) { ctx.Response.StatusCode = 403; }
-                return;
-
-            case "MOVE":
-            case "COPY":
-            {
-                var destRel = ParseDestination(ctx);
-                if (destRel == null) { ctx.Response.StatusCode = 400; return; }
-                try
+                case "GET":
+                case "HEAD":
                 {
-                    var destDir = Path.GetDirectoryName(destRel)?.Replace('\\', '/') ?? "";
-                    var moved = share.CopyOrMove(rel, destDir, move: ctx.Request.Method == "MOVE");
-                    // WebDAV expects the exact destination name
-                    if (Path.GetFileName(moved) != Path.GetFileName(destRel))
-                        share.Rename(moved, Path.GetFileName(destRel));
-                    ctx.Response.StatusCode = 201;
+                    var item = await share.StatAsync(rel, ct);
+                    if (item == null) { ctx.Response.StatusCode = 404; return; }
+                    if (item.IsDir) { await PropFindAsync(ctx, share, rel); return; }
+                    await FileServing.ServeAsync(ctx, share, rel, inline: true);
+                    return;
                 }
-                catch (Exception) { ctx.Response.StatusCode = 409; }
-                return;
-            }
 
-            default:
-                ctx.Response.StatusCode = 405;
-                return;
+                case "PUT":
+                {
+                    var dir = StoragePath.Parent(rel);
+                    var name = StoragePath.Name(rel);
+                    if (string.IsNullOrEmpty(name)) { ctx.Response.StatusCode = 400; return; }
+                    var existed = await share.StatAsync(rel, ct) != null;
+                    await share.SaveUploadAsync(dir, name, ctx.Request.Body, ct, overwrite: true);
+                    ctx.Response.StatusCode = existed ? 204 : 201;
+                    return;
+                }
+
+                case "MKCOL":
+                    if (await share.StatAsync(rel, ct) != null) { ctx.Response.StatusCode = 405; return; }
+                    await share.CreateFolderAsync(rel, ct);
+                    ctx.Response.StatusCode = 201;
+                    return;
+
+                case "DELETE":
+                    if (await share.StatAsync(rel, ct) == null) { ctx.Response.StatusCode = 404; return; }
+                    await share.DeleteAsync(rel, ct);
+                    ctx.Response.StatusCode = 204;
+                    return;
+
+                case "MOVE":
+                case "COPY":
+                {
+                    var destRel = ParseDestination(ctx);
+                    if (destRel == null) { ctx.Response.StatusCode = 400; return; }
+                    try
+                    {
+                        destRel = share.Resolve(destRel);
+                        var destDir = StoragePath.Parent(destRel);
+                        var moved = await share.CopyOrMoveAsync(rel, destDir, move: ctx.Request.Method == "MOVE", ct);
+                        // WebDAV expects the exact destination name
+                        if (StoragePath.Name(moved) != StoragePath.Name(destRel))
+                            await share.RenameAsync(moved, StoragePath.Name(destRel), ct);
+                        ctx.Response.StatusCode = 201;
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception) { ctx.Response.StatusCode = 409; }
+                    return;
+                }
+
+                default:
+                    ctx.Response.StatusCode = 405;
+                    return;
+            }
         }
+        catch (UnauthorizedAccessException) { if (!ctx.Response.HasStarted) ctx.Response.StatusCode = 403; }
+        catch (FileNotFoundException) { if (!ctx.Response.HasStarted) ctx.Response.StatusCode = 404; }
+        catch (DirectoryNotFoundException) { if (!ctx.Response.HasStarted) ctx.Response.StatusCode = 404; }
+        catch (IOException) { if (!ctx.Response.HasStarted) ctx.Response.StatusCode = 409; }
     }
 
     private static string? ParseDestination(HttpContext ctx)
@@ -117,18 +122,19 @@ public static class DavApi
         catch { return null; }
     }
 
-    private static async Task PropFindAsync(HttpContext ctx, ShareService share, string rel, string full)
+    private static async Task PropFindAsync(HttpContext ctx, ShareService share, string rel)
     {
-        if (!Directory.Exists(full) && !File.Exists(full)) { ctx.Response.StatusCode = 404; return; }
+        var item = await share.StatAsync(rel, ctx.RequestAborted);
+        if (item == null) { ctx.Response.StatusCode = 404; return; }
         var depth = ctx.Request.Headers["Depth"].ToString();
         var sb = new StringBuilder();
         sb.Append("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">");
 
-        AppendEntry(sb, rel, full);
-        if (depth != "0" && Directory.Exists(full))
+        AppendEntry(sb, item);
+        if (depth != "0" && item.IsDir)
         {
-            foreach (var child in Directory.EnumerateFileSystemEntries(full))
-                AppendEntry(sb, share.ToRelative(child), child);
+            foreach (var child in await share.Store.ListAsync(rel, ctx.RequestAborted))
+                AppendEntry(sb, child);
         }
         sb.Append("</D:multistatus>");
 
@@ -137,30 +143,25 @@ public static class DavApi
         await ctx.Response.WriteAsync(sb.ToString(), ctx.RequestAborted);
     }
 
-    private static void AppendEntry(StringBuilder sb, string rel, string full)
+    private static void AppendEntry(StringBuilder sb, StorageItem item)
     {
-        var isDir = Directory.Exists(full);
-        var name = Path.GetFileName(full.TrimEnd('/', '\\'));
-        if (string.IsNullOrEmpty(name)) name = "IonityDrive";
-        var href = "/dav/" + string.Join('/', rel.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
-        if (isDir && !href.EndsWith('/')) href += "/";
+        var name = item.Path.Length == 0 ? "IonityDrive" : item.Name;
+        var href = "/dav/" + string.Join('/', item.Path.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
+        if (item.IsDir && !href.EndsWith('/')) href += "/";
 
         sb.Append("<D:response><D:href>").Append(XmlEscape(href)).Append("</D:href><D:propstat><D:prop>");
         sb.Append("<D:displayname>").Append(XmlEscape(name)).Append("</D:displayname>");
-        if (isDir)
+        if (item.IsDir)
         {
             sb.Append("<D:resourcetype><D:collection/></D:resourcetype>");
-            sb.Append("<D:getlastmodified>").Append(new DirectoryInfo(full).LastWriteTimeUtc.ToString("R")).Append("</D:getlastmodified>");
         }
         else
         {
-            var fi = new FileInfo(full);
-            ContentTypes.TryGetContentType(full, out var mime);
             sb.Append("<D:resourcetype/>");
-            sb.Append("<D:getcontentlength>").Append(fi.Length).Append("</D:getcontentlength>");
-            sb.Append("<D:getcontenttype>").Append(XmlEscape(mime ?? "application/octet-stream")).Append("</D:getcontenttype>");
-            sb.Append("<D:getlastmodified>").Append(fi.LastWriteTimeUtc.ToString("R")).Append("</D:getlastmodified>");
+            if (item.Size >= 0) sb.Append("<D:getcontentlength>").Append(item.Size).Append("</D:getcontentlength>");
+            sb.Append("<D:getcontenttype>").Append(XmlEscape(FileServing.MimeFor(item.Name))).Append("</D:getcontenttype>");
         }
+        sb.Append("<D:getlastmodified>").Append(item.Modified.UtcDateTime.ToString("R")).Append("</D:getlastmodified>");
         sb.Append("</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>");
     }
 

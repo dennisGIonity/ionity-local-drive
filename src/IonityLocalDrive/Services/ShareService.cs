@@ -1,58 +1,59 @@
 using System.IO.Compression;
+using IonityLocalDrive.Services.Storage;
 
 namespace IonityLocalDrive.Services;
 
 public record FileEntry(string Name, string Path, bool IsDir, long Size, DateTimeOffset Modified, string? Kind);
 
 /// <summary>
-/// All filesystem access goes through this service. Every relative path is resolved and
-/// verified to stay inside the storage root (blocks ../ traversal, absolute paths, etc.).
-/// Writes are atomic (temp file + move) and mirrored to the replica root when configured.
+/// All file access goes through this service, which sits on top of the active storage backend
+/// (the Google Drive folder by default, or a local folder). Every client-supplied path is
+/// normalized and may not climb out of the root. Local writes are atomic and mirrored to the
+/// replica root when configured; Drive deletes go to the Google Drive bin.
 /// </summary>
 public sealed class ShareService
 {
-    private readonly AppConfig _cfg;
+    private readonly IStorageBackend _store;
     private readonly EventBus _bus;
     private readonly ReplicaService _replica;
+    private (DateTimeOffset At, (long, long, long) Value)? _stats;
 
-    public ShareService(AppConfig cfg, EventBus bus, ReplicaService replica)
-    { _cfg = cfg; _bus = bus; _replica = replica; }
+    public ShareService(IStorageBackend store, EventBus bus, ReplicaService replica)
+    { _store = store; _bus = bus; _replica = replica; }
 
-    public string Root => _cfg.StorageRoot;
+    public IStorageBackend Store => _store;
+    public bool IsCloud => _store.LocalRoot == null;
+    /// <summary>Human-readable root (local folder or Drive URL).</summary>
+    public string Root => _store.DisplayRoot;
 
-    /// <summary>Resolve a client-supplied relative path safely inside the root.</summary>
-    public string Resolve(string? relative)
+    /// <summary>Validate and normalize a client-supplied relative path.</summary>
+    public string Resolve(string? relative) => StoragePath.Normalize(relative);
+
+    /// <summary>Physical path for local storage (null in cloud mode).</summary>
+    public string? LocalPath(string relative) =>
+        _store is LocalStorageBackend local ? local.Full(Resolve(relative)) : null;
+
+    public async Task<List<FileEntry>> ListAsync(string? relative, CancellationToken ct = default)
     {
-        relative ??= "";
-        relative = relative.Replace('\\', '/').TrimStart('/');
-        var full = Path.GetFullPath(Path.Combine(Root, relative));
-        var rootFull = Path.GetFullPath(Root);
-        if (!full.StartsWith(rootFull, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-            throw new UnauthorizedAccessException("Path escapes the share root.");
-        return full;
+        var items = await _store.ListAsync(Resolve(relative), ct);
+        return items
+            .OrderByDescending(i => i.IsDir)
+            .ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(ToEntry)
+            .ToList();
     }
 
-    public string ToRelative(string full)
-    {
-        var rel = Path.GetRelativePath(Root, full).Replace('\\', '/');
-        return rel == "." ? "" : rel;
-    }
+    public static FileEntry ToEntry(StorageItem i) =>
+        new(i.Name, i.Path, i.IsDir, i.IsDir ? -1 : i.Size, i.Modified, i.IsDir ? "folder" : KindOf(i.Name));
 
-    public IEnumerable<FileEntry> List(string? relative)
-    {
-        var dir = Resolve(relative);
-        if (!Directory.Exists(dir)) throw new DirectoryNotFoundException(relative);
-        foreach (var d in Directory.EnumerateDirectories(dir).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
-        {
-            var di = new DirectoryInfo(d);
-            yield return new FileEntry(di.Name, ToRelative(d), true, -1, di.LastWriteTimeUtc, "folder");
-        }
-        foreach (var f in Directory.EnumerateFiles(dir).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
-        {
-            var fi = new FileInfo(f);
-            yield return new FileEntry(fi.Name, ToRelative(f), false, fi.Length, fi.LastWriteTimeUtc, KindOf(fi.Name));
-        }
-    }
+    public Task<StorageItem?> StatAsync(string? relative, CancellationToken ct = default) =>
+        _store.StatAsync(Resolve(relative), ct);
+
+    public Task<Stream> OpenReadAsync(string relative, long from = 0, long? to = null, CancellationToken ct = default) =>
+        _store.OpenReadAsync(Resolve(relative), from, to, ct);
+
+    public IAsyncEnumerable<StorageItem> WalkAsync(string? relative, CancellationToken ct = default) =>
+        _store.WalkAsync(Resolve(relative), ct);
 
     public static string KindOf(string name)
     {
@@ -74,15 +75,18 @@ public sealed class ShareService
         };
     }
 
-    public void CreateFolder(string relative)
+    public async Task CreateFolderAsync(string relative, CancellationToken ct = default)
     {
-        var full = Resolve(relative);
-        Directory.CreateDirectory(full);
-        _replica.MirrorCreateFolder(ToRelative(full));
-        Changed(Path.GetDirectoryName(ToRelative(full)) ?? "");
+        var path = Resolve(relative);
+        if (path.Length == 0) return;
+        path = StoragePath.Combine(StoragePath.Parent(path), SanitizeName(StoragePath.Name(path)));
+        await _store.CreateFolderAsync(path, ct);
+        _replica.MirrorCreateFolder(path);
+        Changed(StoragePath.Parent(path));
     }
 
-    public async Task<string> SaveUploadAsync(string? dirRelative, string fileName, Stream content, CancellationToken ct, bool overwrite = false)
+    public async Task<string> SaveUploadAsync(string? dirRelative, string fileName, Stream content, CancellationToken ct,
+        bool overwrite = false, DateTimeOffset? modified = null)
     {
         // Folder uploads send relative paths ("Photos/2024/img.jpg") — sanitize each segment.
         var segments = fileName.Replace('\\', '/')
@@ -92,154 +96,161 @@ public sealed class ShareService
             .Where(s => s.Length > 0)
             .ToArray();
         if (segments.Length == 0) throw new ArgumentException("Empty file name.");
-        fileName = segments[^1];
         var dir = Resolve(dirRelative);
-        if (segments.Length > 1)
-            dir = Path.Combine([dir, .. segments[..^1]]);
-        Directory.CreateDirectory(dir);
-        var desired = Path.Combine(dir, fileName);
-        var target = overwrite ? desired : UniquePath(desired);
-        var tmp = target + ".ionity-part";
-        try
-        {
-            await using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20, useAsync: true))
-                await content.CopyToAsync(fs, ct);
-            File.Move(tmp, target, overwrite);
-        }
-        catch
-        {
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-            throw;
-        }
-        var rel = ToRelative(target);
-        _replica.MirrorFile(rel);
-        Changed(dirRelative ?? "");
-        return rel;
+        foreach (var seg in segments[..^1]) dir = StoragePath.Combine(dir, seg);
+        var desired = StoragePath.Combine(dir, segments[^1]);
+        var target = overwrite ? desired : await UniquePathAsync(desired, ct);
+        await _store.WriteAsync(target, content, modified, ct);
+        _replica.MirrorFile(target);
+        Changed(StoragePath.Parent(target));
+        if (StoragePath.Parent(target) != Resolve(dirRelative)) Changed(Resolve(dirRelative));
+        return target;
     }
 
-    public void Rename(string relative, string newName)
+    public async Task RenameAsync(string relative, string newName, CancellationToken ct = default)
     {
+        var path = Resolve(relative);
+        if (path.Length == 0) throw new UnauthorizedAccessException("Cannot rename the root.");
         newName = SanitizeName(newName);
-        var full = Resolve(relative);
-        var target = Path.Combine(Path.GetDirectoryName(full)!, newName);
-        if (File.Exists(full)) File.Move(full, target);
-        else if (Directory.Exists(full)) Directory.Move(full, target);
-        else throw new FileNotFoundException(relative);
-        _replica.MirrorRename(relative, ToRelative(target));
-        Changed(Path.GetDirectoryName(relative)?.Replace('\\', '/') ?? "");
+        var target = StoragePath.Combine(StoragePath.Parent(path), newName);
+        if (target == path) return;
+        if (await _store.StatAsync(path, ct) == null) throw new FileNotFoundException(relative);
+        if (!target.Equals(path, StringComparison.OrdinalIgnoreCase) && await _store.StatAsync(target, ct) != null)
+            throw new IOException($"'{newName}' already exists.");
+        await _store.MoveAsync(path, target, ct);
+        _replica.MirrorRename(path, target);
+        Changed(StoragePath.Parent(path));
     }
 
-    public void Delete(string relative)
+    public async Task DeleteAsync(string relative, CancellationToken ct = default)
     {
-        var full = Resolve(relative);
-        if (string.Equals(Path.GetFullPath(full), Path.GetFullPath(Root), StringComparison.OrdinalIgnoreCase))
-            throw new UnauthorizedAccessException("Cannot delete the root.");
-        if (File.Exists(full)) File.Delete(full);
-        else if (Directory.Exists(full)) Directory.Delete(full, recursive: true);
-        _replica.MirrorDelete(relative);
-        Changed(Path.GetDirectoryName(relative)?.Replace('\\', '/') ?? "");
+        var path = Resolve(relative);
+        if (path.Length == 0) throw new UnauthorizedAccessException("Cannot delete the root.");
+        await _store.DeleteAsync(path, ct);
+        _replica.MirrorDelete(path);
+        Changed(StoragePath.Parent(path));
     }
 
-    public string CopyOrMove(string srcRelative, string destDirRelative, bool move)
+    public async Task<string> CopyOrMoveAsync(string srcRelative, string destDirRelative, bool move, CancellationToken ct = default)
     {
         var src = Resolve(srcRelative);
+        if (src.Length == 0) throw new UnauthorizedAccessException("Cannot copy or move the root.");
         var destDir = Resolve(destDirRelative);
-        Directory.CreateDirectory(destDir);
-        var target = UniquePath(Path.Combine(destDir, Path.GetFileName(src.TrimEnd('/', '\\'))));
+        var item = await _store.StatAsync(src, ct) ?? throw new FileNotFoundException(srcRelative);
+        if (item.IsDir && StoragePath.IsWithin(destDir, src))
+            throw new InvalidOperationException("Cannot copy a folder into itself.");
+        await _store.CreateFolderAsync(destDir, ct);
+        var target = await UniquePathAsync(StoragePath.Combine(destDir, StoragePath.Name(src)), ct);
 
-        if (File.Exists(src))
-        {
-            if (move) File.Move(src, target);
-            else File.Copy(src, target);
-        }
-        else if (Directory.Exists(src))
-        {
-            if (Path.GetFullPath(target).StartsWith(Path.GetFullPath(src) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Cannot copy a folder into itself.");
-            if (move) Directory.Move(src, target);
-            else CopyDirectory(src, target);
-        }
-        else throw new FileNotFoundException(srcRelative);
+        if (move) await _store.MoveAsync(src, target, ct);
+        else await _store.CopyAsync(src, target, ct);
 
-        var rel = ToRelative(target);
-        if (move) _replica.MirrorRename(srcRelative, rel);
-        else _replica.MirrorPath(rel);
-        Changed(destDirRelative);
-        if (move) Changed(Path.GetDirectoryName(srcRelative)?.Replace('\\', '/') ?? "");
-        return rel;
-    }
-
-    private static void CopyDirectory(string src, string dest)
-    {
-        Directory.CreateDirectory(dest);
-        foreach (var f in Directory.EnumerateFiles(src))
-            File.Copy(f, Path.Combine(dest, Path.GetFileName(f)));
-        foreach (var d in Directory.EnumerateDirectories(src))
-            CopyDirectory(d, Path.Combine(dest, Path.GetFileName(d)));
+        if (move) _replica.MirrorRename(src, target);
+        else _replica.MirrorPath(target);
+        Changed(destDir);
+        if (move) Changed(StoragePath.Parent(src));
+        return target;
     }
 
     public async Task WriteTextAsync(string relative, string content, CancellationToken ct)
     {
-        var full = Resolve(relative);
-        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-        var tmp = full + ".ionity-part";
-        await File.WriteAllTextAsync(tmp, content, ct);
-        File.Move(tmp, full, overwrite: true);
-        _replica.MirrorFile(ToRelative(full));
-        Changed(Path.GetDirectoryName(relative)?.Replace('\\', '/') ?? "");
+        var path = Resolve(relative);
+        if (path.Length == 0) throw new UnauthorizedAccessException("Invalid file name.");
+        using var ms = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(content));
+        await _store.WriteAsync(path, ms, null, ct);
+        _replica.MirrorFile(path);
+        Changed(StoragePath.Parent(path));
     }
 
-    public void ZipTo(string relative, Stream output)
+    /// <summary>Reads a (small) text file. Returns null when it does not exist.</summary>
+    public async Task<string?> ReadTextAsync(string relative, long maxBytes, CancellationToken ct = default)
     {
-        var full = Resolve(relative);
-        using var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
-        if (File.Exists(full))
+        var item = await StatAsync(relative, ct);
+        if (item == null || item.IsDir) return null;
+        if (item.Size > maxBytes) throw new InvalidDataException("File too large for preview");
+        await using var s = await OpenReadAsync(relative, ct: ct);
+        using var reader = new StreamReader(s);
+        var buffer = new char[Math.Min(maxBytes, 1 << 20)];
+        var sb = new System.Text.StringBuilder();
+        int n;
+        while ((n = await reader.ReadAsync(buffer, ct)) > 0)
         {
-            zip.CreateEntryFromFile(full, Path.GetFileName(full), CompressionLevel.Fastest);
+            sb.Append(buffer, 0, n);
+            if (sb.Length > maxBytes) throw new InvalidDataException("File too large for preview");
+        }
+        return sb.ToString();
+    }
+
+    public async Task ZipToAsync(string relative, Stream output, CancellationToken ct)
+    {
+        var path = Resolve(relative);
+        var item = await _store.StatAsync(path, ct) ?? throw new FileNotFoundException(relative);
+        using var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
+        if (!item.IsDir)
+        {
+            await AddEntryAsync(zip, path, item.Name, ct);
             return;
         }
-        var baseName = Path.GetFileName(full.TrimEnd('/', '\\'));
-        foreach (var f in Directory.EnumerateFiles(full, "*", SearchOption.AllDirectories))
+        var baseName = path.Length == 0 ? "IonityDrive" : item.Name;
+        await foreach (var f in _store.WalkAsync(path, ct))
         {
-            var entryName = baseName + "/" + Path.GetRelativePath(full, f).Replace('\\', '/');
-            zip.CreateEntryFromFile(f, entryName, CompressionLevel.Fastest);
+            var entryName = baseName + "/" + (path.Length == 0 ? f.Path : f.Path[(path.Length + 1)..]);
+            if (f.IsDir) { zip.CreateEntry(entryName + "/"); continue; }
+            await AddEntryAsync(zip, f.Path, entryName, ct);
         }
     }
 
-    public (long files, long folders, long bytes) Stats()
+    private async Task AddEntryAsync(ZipArchive zip, string path, string entryName, CancellationToken ct)
     {
+        var entry = zip.CreateEntry(entryName, CompressionLevel.Fastest);
+        await using var src = await _store.OpenReadAsync(path, ct: ct);
+        await using var dst = entry.Open();
+        await src.CopyToAsync(dst, ct);
+    }
+
+    public async Task<(long files, long folders, long bytes)> StatsAsync(CancellationToken ct = default)
+    {
+        // Walking a cloud folder costs API calls — reuse the last count for a minute.
+        if (_stats is { } s && DateTimeOffset.UtcNow - s.At < TimeSpan.FromSeconds(IsCloud ? 60 : 5)) return s.Value;
         long files = 0, folders = 0, bytes = 0;
         try
         {
-            foreach (var f in Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories))
-            { files++; try { bytes += new FileInfo(f).Length; } catch { } }
-            folders = Directory.EnumerateDirectories(Root, "*", SearchOption.AllDirectories).LongCount();
+            await foreach (var i in _store.WalkAsync("", ct))
+            {
+                if (i.IsDir) folders++;
+                else { files++; bytes += Math.Max(i.Size, 0); }
+            }
         }
+        catch (OperationCanceledException) { throw; }
         catch { }
-        return (files, folders, bytes);
+        var value = (files, folders, bytes);
+        _stats = (DateTimeOffset.UtcNow, value);
+        return value;
     }
 
     public static string SanitizeName(string name)
     {
         name = Path.GetFileName(name.Replace('\\', '/'));
         foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+        foreach (var c in "<>:\"|?*") name = name.Replace(c, '_'); // keep names valid on every OS
         if (string.IsNullOrWhiteSpace(name) || name is "." or "..") name = "unnamed";
         return name;
     }
 
-    public static string UniquePath(string path)
+    public async Task<string> UniquePathAsync(string path, CancellationToken ct = default)
     {
-        if (!File.Exists(path) && !Directory.Exists(path)) return path;
-        var dir = Path.GetDirectoryName(path)!;
-        var stem = Path.GetFileNameWithoutExtension(path);
-        var ext = Path.GetExtension(path);
+        if (await _store.StatAsync(path, ct) == null) return path;
+        var dir = StoragePath.Parent(path);
+        var name = StoragePath.Name(path);
+        var stem = Path.GetFileNameWithoutExtension(name);
+        var ext = Path.GetExtension(name);
         for (int i = 1; ; i++)
         {
-            var candidate = Path.Combine(dir, $"{stem} ({i}){ext}");
-            if (!File.Exists(candidate) && !Directory.Exists(candidate)) return candidate;
+            var candidate = StoragePath.Combine(dir, $"{stem} ({i}){ext}");
+            if (await _store.StatAsync(candidate, ct) == null) return candidate;
         }
     }
 
-    private void Changed(string dirRelative) =>
+    public void Changed(string dirRelative) =>
         _bus.Publish("fs-changed", new { dir = dirRelative.Replace('\\', '/') });
 }

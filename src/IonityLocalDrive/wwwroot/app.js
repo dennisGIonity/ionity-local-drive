@@ -1049,7 +1049,7 @@ $('#syncRunBtn').addEventListener('click', async () => {
         const dir = p.includes('/') ? remoteBase + '/' + p.slice(0, p.lastIndexOf('/')) : remoteBase;
         const fd = new FormData();
         fd.append('files', loc.file, p.split('/').pop());
-        const r = await netFetch('/api/fs/upload?overwrite=true&path=' + encodeURIComponent(dir), { method: 'POST', body: fd });
+        const r = await netFetch('/api/fs/upload?overwrite=true&mtime=' + loc.mtime + '&path=' + encodeURIComponent(dir), { method: 'POST', body: fd });
         if (r.ok) { nUp++; line('up', '⇡ ' + p); } else line('same', '! failed ' + p);
       }
     }

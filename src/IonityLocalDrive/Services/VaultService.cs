@@ -198,8 +198,8 @@ public sealed class VaultService
             return;
 
         // Refuse to nest the vault inside the shared drive (would expose ciphertext via the file browser/WebDAV).
-        var storage = Path.GetFullPath(_cfg.StorageRoot);
-        if (target.StartsWith(storage, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        var storage = _share.LocalPath("") is { } local ? Path.GetFullPath(local) : null;
+        if (storage != null && target.StartsWith(storage, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             throw new ArgumentException("Choose a folder OUTSIDE the shared drive so encrypted files stay private.");
 
         lock (_gate)
@@ -219,14 +219,13 @@ public sealed class VaultService
     public async Task ImportFromDriveAsync(string relativePath, bool deleteOriginal, CancellationToken ct)
     {
         if (!Unlocked) throw new UnauthorizedAccessException("Vault is locked.");
-        var source = _share.Resolve(relativePath);
-        if (!File.Exists(source)) throw new FileNotFoundException(relativePath);
-        var name = Path.GetFileName(source);
-        await using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, ChunkSize, true))
-            await SaveAsync(name, input, ct);
+        var item = await _share.StatAsync(relativePath, ct);
+        if (item is null || item.IsDir) throw new FileNotFoundException(relativePath);
+        await using (var input = await _share.OpenReadAsync(item.Path, ct: ct))
+            await SaveAsync(item.Name, input, ct);
         if (deleteOriginal)
         {
-            try { File.Delete(source); } catch { /* keep the encrypted copy even if the original is locked */ }
+            try { await _share.DeleteAsync(item.Path, ct); } catch { /* keep the encrypted copy even if the original is locked */ }
         }
     }
 
@@ -237,10 +236,8 @@ public sealed class VaultService
         var temp = await DecryptToTempAsync(name, ct);
         try
         {
-            var destDir = _share.Resolve(destRelativeDir);
-            Directory.CreateDirectory(destDir);
-            var dest = Path.Combine(destDir, ShareService.SanitizeName(name));
-            File.Move(temp, dest, overwrite: true);
+            await using var input = new FileStream(temp, FileMode.Open, FileAccess.Read, FileShare.Read, ChunkSize, true);
+            await _share.SaveUploadAsync(destRelativeDir, ShareService.SanitizeName(name), input, ct, overwrite: true);
         }
         finally { try { if (File.Exists(temp)) File.Delete(temp); } catch { } }
         if (removeFromVault) Delete(name);

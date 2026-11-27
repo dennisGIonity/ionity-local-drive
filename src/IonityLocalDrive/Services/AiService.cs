@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using IonityLocalDrive.Services.Storage;
 
 namespace IonityLocalDrive.Services;
 
@@ -31,51 +32,54 @@ public sealed class AiService
     public bool LlmConfigured => !string.IsNullOrWhiteSpace(_cfg.AiEndpoint);
 
     // ---------- Duplicates ----------
-    public List<DuplicateGroup> FindDuplicates(string? scope)
+    public async Task<List<DuplicateGroup>> FindDuplicatesAsync(string? scope, CancellationToken ct = default)
     {
-        var root = _share.Resolve(scope);
-        var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
-        var bySize = Directory.EnumerateFiles(root, "*", opts)
-            .Select(f => { try { return new FileInfo(f); } catch { return null; } })
-            .Where(fi => fi is { Length: > 0 })
-            .GroupBy(fi => fi!.Length)
-            .Where(g => g.Count() > 1);
+        var files = new List<StorageItem>();
+        await foreach (var f in _share.WalkAsync(scope, ct))
+            if (!f.IsDir && f.Size > 0) files.Add(f);
+        var bySize = files.GroupBy(f => f.Size).Where(g => g.Count() > 1).ToList();
 
         var groups = new List<DuplicateGroup>();
         var gate = new object();
-        Parallel.ForEach(bySize, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, g =>
-        {
-            var byHash = new Dictionary<string, List<string>>();
-            foreach (var fi in g)
+        await Parallel.ForEachAsync(bySize,
+            new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount, CancellationToken = ct },
+            async (g, token) =>
             {
-                try
+                var byHash = new Dictionary<string, List<string>>();
+                foreach (var fi in g)
                 {
-                    using var fs = File.OpenRead(fi!.FullName);
-                    var hash = Convert.ToHexString(SHA256.HashData(fs));
-                    (byHash.TryGetValue(hash, out var list) ? list : byHash[hash] = new()).Add(_share.ToRelative(fi.FullName));
+                    try
+                    {
+                        // Google Drive already knows each file's MD5 — no download needed.
+                        var hash = fi.Hash;
+                        if (hash == null)
+                        {
+                            await using var fs = await _share.OpenReadAsync(fi.Path, ct: token);
+                            hash = Convert.ToHexString(await SHA256.HashDataAsync(fs, token));
+                        }
+                        (byHash.TryGetValue(hash, out var list) ? list : byHash[hash] = new()).Add(fi.Path);
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch { }
                 }
-                catch { }
-            }
-            foreach (var kv in byHash.Where(kv => kv.Value.Count > 1))
-                lock (gate) groups.Add(new DuplicateGroup(kv.Key[..16], g.Key, kv.Value.OrderBy(p => p).ToList()));
-        });
+                foreach (var kv in byHash.Where(kv => kv.Value.Count > 1))
+                    lock (gate) groups.Add(new DuplicateGroup(kv.Key[..16].ToUpperInvariant(), g.Key, kv.Value.OrderBy(p => p).ToList()));
+            });
         return groups.OrderByDescending(g => g.Size * (g.Paths.Count - 1)).Take(200).ToList();
     }
 
     // ---------- Auto tags ----------
-    public List<TagResult> AutoTag(string? scope)
+    public async Task<List<TagResult>> AutoTagAsync(string? scope, CancellationToken ct = default)
     {
-        var root = _share.Resolve(scope);
         var results = new List<TagResult>();
         var now = DateTimeOffset.UtcNow;
-        foreach (var f in Directory.EnumerateFiles(root, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).Take(5000))
+        await foreach (var fi in _share.WalkAsync(scope, ct))
         {
-            FileInfo fi;
-            try { fi = new FileInfo(f); } catch { continue; }
+            if (fi.IsDir) continue;
             var tags = new List<string> { ShareService.KindOf(fi.Name) };
-            if (fi.Length > 512L * 1024 * 1024) tags.Add("huge");
-            else if (fi.Length > 64L * 1024 * 1024) tags.Add("large");
-            var age = now - fi.LastWriteTimeUtc;
+            if (fi.Size > 512L * 1024 * 1024) tags.Add("huge");
+            else if (fi.Size > 64L * 1024 * 1024) tags.Add("large");
+            var age = now - fi.Modified;
             if (age < TimeSpan.FromDays(2)) tags.Add("recent");
             else if (age > TimeSpan.FromDays(365)) tags.Add("stale");
             var lower = fi.Name.ToLowerInvariant();
@@ -83,31 +87,31 @@ public sealed class AiService
             if (lower.Contains("backup") || lower.Contains("copy") || lower.Contains(" (1)") || lower.Contains(" - copy")) tags.Add("possible-duplicate");
             if (lower.Contains("screenshot") || lower.Contains("screen shot")) tags.Add("screenshot");
             if (lower.Contains("password") || lower.Contains("secret") || lower.Contains("credential")) tags.Add("sensitive");
-            results.Add(new TagResult(_share.ToRelative(f), tags.Distinct().ToArray()));
+            results.Add(new TagResult(fi.Path, tags.Distinct().ToArray()));
+            if (results.Count >= 5000) break;
         }
         return results;
     }
 
     // ---------- Insights ----------
-    public object Insights()
+    public async Task<object> InsightsAsync(CancellationToken ct = default)
     {
-        var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
-        var files = Directory.EnumerateFiles(_share.Root, "*", opts)
-            .Select(f => { try { return new FileInfo(f); } catch { return null; } })
-            .Where(fi => fi != null).Select(fi => fi!).ToList();
+        var files = new List<StorageItem>();
+        await foreach (var f in _share.WalkAsync("", ct))
+            if (!f.IsDir) files.Add(f);
 
         var byKind = files.GroupBy(f => ShareService.KindOf(f.Name))
-            .Select(g => new { kind = g.Key, count = g.Count(), bytes = g.Sum(f => f.Length) })
+            .Select(g => new { kind = g.Key, count = g.Count(), bytes = g.Sum(f => f.Size) })
             .OrderByDescending(x => x.bytes).ToList();
 
-        var largest = files.OrderByDescending(f => f.Length).Take(10)
-            .Select(f => new { path = _share.ToRelative(f.FullName), bytes = f.Length }).ToList();
+        var largest = files.OrderByDescending(f => f.Size).Take(10)
+            .Select(f => new { path = f.Path, bytes = f.Size }).ToList();
 
-        var stale = files.Where(f => DateTimeOffset.UtcNow - f.LastWriteTimeUtc > TimeSpan.FromDays(365))
-            .OrderByDescending(f => f.Length).Take(10)
-            .Select(f => new { path = _share.ToRelative(f.FullName), bytes = f.Length, modified = (DateTimeOffset)f.LastWriteTimeUtc }).ToList();
+        var stale = files.Where(f => DateTimeOffset.UtcNow - f.Modified > TimeSpan.FromDays(365))
+            .OrderByDescending(f => f.Size).Take(10)
+            .Select(f => new { path = f.Path, bytes = f.Size, modified = f.Modified }).ToList();
 
-        return new { totalFiles = files.Count, totalBytes = files.Sum(f => f.Length), byKind, largest, stale };
+        return new { totalFiles = files.Count, totalBytes = files.Sum(f => f.Size), byKind, largest, stale };
     }
 
     // ---------- Sensitive-data scanner (offline, security-focused) ----------
@@ -123,39 +127,45 @@ public sealed class AiService
         ("email", new Regex(@"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", RegexOptions.Compiled), 1),
     };
 
-    /// <summary>Scans text-like files for exposed secrets/PII entirely offline. Helps catch leaks before sharing.</summary>
-    public List<SecretFinding> ScanSecrets(string? scope)
+    /// <summary>Scans text-like files for exposed secrets/PII without sending them anywhere. Helps catch leaks before sharing.</summary>
+    public async Task<List<SecretFinding>> ScanSecretsAsync(string? scope, CancellationToken ct = default)
     {
-        var root = _share.Resolve(scope);
-        var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
         var findings = new List<SecretFinding>();
         var gate = new object();
-        var files = Directory.EnumerateFiles(root, "*", opts)
-            .Where(f => { var k = ShareService.KindOf(Path.GetFileName(f)); return k is "text" or "code"; })
-            .Take(4000);
-
-        Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, f =>
+        var files = new List<StorageItem>();
+        var max = _share.IsCloud ? 800 : 4000; // cloud files must be downloaded to scan
+        await foreach (var f in _share.WalkAsync(scope, ct))
         {
-            try
+            if (f.IsDir || f.Size == 0 || f.Size > 4L * 1024 * 1024) continue;
+            if (ShareService.KindOf(f.Name) is not ("text" or "code")) continue;
+            files.Add(f);
+            if (files.Count >= max) break;
+        }
+
+        await Parallel.ForEachAsync(files,
+            new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount, CancellationToken = ct },
+            async (f, token) =>
             {
-                var fi = new FileInfo(f);
-                if (fi.Length == 0 || fi.Length > 4L * 1024 * 1024) return; // skip empty/huge
-                var text = File.ReadAllText(f);
-                var hits = new Dictionary<string, int>();
-                var score = 0;
-                foreach (var (name, rx, weight) in SecretRules)
+                try
                 {
-                    var c = rx.Matches(text).Count;
-                    if (c <= 0) continue;
-                    hits[name] = c;
-                    score += weight * Math.Min(c, 5);
+                    var text = await _share.ReadTextAsync(f.Path, 4L * 1024 * 1024, token);
+                    if (string.IsNullOrEmpty(text)) return;
+                    var hits = new Dictionary<string, int>();
+                    var score = 0;
+                    foreach (var (name, rx, weight) in SecretRules)
+                    {
+                        var c = rx.Matches(text).Count;
+                        if (c <= 0) continue;
+                        hits[name] = c;
+                        score += weight * Math.Min(c, 5);
+                    }
+                    if (hits.Count == 0) return;
+                    var severity = score >= 8 ? "high" : score >= 4 ? "medium" : "low";
+                    lock (gate) findings.Add(new SecretFinding(f.Path, hits, severity));
                 }
-                if (hits.Count == 0) return;
-                var severity = score >= 8 ? "high" : score >= 4 ? "medium" : "low";
-                lock (gate) findings.Add(new SecretFinding(_share.ToRelative(f), hits, severity));
-            }
-            catch { }
-        });
+                catch (OperationCanceledException) { throw; }
+                catch { }
+            });
         return findings
             .OrderByDescending(x => x.Severity == "high").ThenByDescending(x => x.Severity == "medium")
             .ThenByDescending(x => x.Hits.Values.Sum())
@@ -172,53 +182,56 @@ public sealed class AiService
     };
 
     /// <summary>Proposes moving loose files in a folder into per-type subfolders (Images/, Documents/, …).</summary>
-    public List<MovePlan> OrganizePlan(string? scope)
+    public async Task<List<MovePlan>> OrganizePlanAsync(string? scope, CancellationToken ct = default)
     {
-        var dir = _share.Resolve(scope);
         var plans = new List<MovePlan>();
-        if (!Directory.Exists(dir)) return plans;
-        foreach (var f in Directory.EnumerateFiles(dir))
+        var dir = await _share.StatAsync(scope, ct);
+        if (dir is not { IsDir: true }) return plans;
+        foreach (var f in await _share.ListAsync(dir.Path, ct))
         {
-            var name = Path.GetFileName(f);
-            var folder = FolderForKind(ShareService.KindOf(name));
-            var rel = _share.ToRelative(f);
-            var scopeRel = _share.ToRelative(dir);
-            var target = (string.IsNullOrEmpty(scopeRel) ? "" : scopeRel + "/") + folder + "/" + name;
-            if (rel != target) plans.Add(new MovePlan(rel, target));
+            if (f.IsDir) continue;
+            var folder = FolderForKind(ShareService.KindOf(f.Name));
+            var target = StoragePath.Combine(StoragePath.Combine(dir.Path, folder), f.Name);
+            if (f.Path != target) plans.Add(new MovePlan(f.Path, target));
         }
         return plans.OrderBy(p => p.To, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     /// <summary>Applies a proposed organization, moving each file into its type subfolder.</summary>
-    public int ApplyOrganize(string? scope)
+    public async Task<int> ApplyOrganizeAsync(string? scope, CancellationToken ct = default)
     {
         var moved = 0;
-        foreach (var plan in OrganizePlan(scope))
+        var touched = new HashSet<string>();
+        foreach (var plan in await OrganizePlanAsync(scope, ct))
         {
             try
             {
-                var from = _share.Resolve(plan.From);
-                var to = _share.Resolve(plan.To);
-                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-                if (File.Exists(to)) continue; // never clobber
-                File.Move(from, to);
+                if (await _share.Store.StatAsync(plan.To, ct) != null) continue; // never clobber
+                await _share.Store.MoveAsync(plan.From, plan.To, ct);
+                touched.Add(StoragePath.Parent(plan.From));
                 moved++;
             }
+            catch (OperationCanceledException) { throw; }
             catch { }
         }
+        foreach (var d in touched) _share.Changed(d);
         return moved;
     }
 
     // ---------- Extractive summary (offline, no LLM) ----------
     /// <summary>Frequency-based extractive summary of a text/code file — top sentences, no network.</summary>
-    public object Summarize(string relPath, int maxSentences = 5)
+    public async Task<object> SummarizeAsync(string relPath, int maxSentences = 5, CancellationToken ct = default)
     {
-        var full = _share.Resolve(relPath);
-        if (!File.Exists(full)) throw new FileNotFoundException(relPath);
-        if (ShareService.KindOf(Path.GetFileName(full)) is not ("text" or "code" or "doc"))
+        var item = await _share.StatAsync(relPath, ct);
+        if (item is null || item.IsDir) throw new FileNotFoundException(relPath);
+        if (ShareService.KindOf(item.Name) is not ("text" or "code" or "doc"))
             return new { summary = "", note = "Summarize works on text-like files (.txt, .md, .log, code, …)." };
 
-        var text = File.ReadAllText(full);
+        string text;
+        long? lastByte = item.Size > 2_000_000 ? 2_000_000 - 1 : null; // only the first ~2 MB is needed
+        await using (var s = await _share.OpenReadAsync(item.Path, 0, lastByte, ct))
+        using (var reader = new StreamReader(s))
+            text = await reader.ReadToEndAsync(ct);
         if (text.Length > 400_000) text = text[..400_000];
 
         var sentences = Regex.Split(text, @"(?<=[.!?])\s+|\r?\n\r?\n")
@@ -248,7 +261,7 @@ public sealed class AiService
         var listing = new StringBuilder();
         try
         {
-            foreach (var e in _share.List(scope).Take(150))
+            foreach (var e in (await _share.ListAsync(scope, ct)).Take(150))
                 listing.AppendLine($"{(e.IsDir ? "DIR " : "FILE")} {e.Path} {(e.Size >= 0 ? e.Size + "B" : "")} modified {e.Modified:yyyy-MM-dd}");
         }
         catch { }
